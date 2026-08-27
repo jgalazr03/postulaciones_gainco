@@ -493,6 +493,50 @@
         </div>
       </section>
 
+      <!-- ══ NO PROCEDE ═══════════════════════════════════
+           RH determinó que este registro no procede — por ejemplo, baja del
+           trabajador antes de la fecha de corte (contrato de la regla de
+           bajas, mig. 183). A diferencia del rechazo, aquí NO hay papel que
+           corregir ni reenvío que mandar: es un estado TERMINAL, sin ninguna
+           acción posible del lado del trabajador. `motivo_no_procede` lo
+           escribe RH y viaja tal cual, nunca un literal fijo — es lo único
+           que le explica por qué. Mismo rol negativo que la pantalla de
+           rechazo (`.receipt-icon.error` / `.panel-error`): ningún color
+           nuevo. -->
+      <section id="view-no-procede" class="hidden">
+        <div class="receipt">
+          <div class="receipt-icon error">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/>
+            </svg>
+          </div>
+
+          <h1 class="headline">Tu registro no procede</h1>
+          <p class="body" id="no-procede-sub"></p>
+
+          <div class="panel panel-error">
+            <div class="label">Esto nos dijo Recursos Humanos:</div>
+            <p class="body" style="font-size:15px;line-height:21px" id="no-procede-motivo"></p>
+          </div>
+
+          <p class="body-sm">
+            Si tienes dudas, acércate a la oficina de Recursos Humanos con tu folio.
+          </p>
+
+          <div class="folio">
+            <span>Tu folio</span>
+            <b id="no-procede-folio">—</b>
+          </div>
+
+          <!-- Ninguna pantalla es un punto final (decisión 11): «Regresar»
+               retrocede de verdad (decisión 15) — el inicio, a donde cae por
+               respaldo, ofrece «Ver mi registro» / «Buscar con folio». -->
+          <button type="button" class="btn btn-text" id="btn-volver-no-procede">
+            Regresar
+          </button>
+        </div>
+      </section>
+
       <!-- ══ RESCATE (perdí mi link) ══════════════════════ -->
       <section id="view-rescate" class="hidden">
         <h1 class="headline">Busca tu registro</h1>

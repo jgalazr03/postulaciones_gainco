@@ -67,7 +67,7 @@ const hide = (el) => el && el.classList.add('hidden');
 
 const VISTAS = [
   'view-loading', 'view-cerrado', 'view-inicio', 'view-form',
-  'view-acuse', 'view-regreso', 'view-rechazo', 'view-rescate',
+  'view-acuse', 'view-regreso', 'view-rechazo', 'view-no-procede', 'view-rescate',
 ];
 
 /**
@@ -198,6 +198,7 @@ function aplicarVista(id) {
   if (id === 'view-acuse') return renderAcuse();
   if (id === 'view-regreso') return renderRegreso();
   if (id === 'view-rechazo') return renderRechazo();
+  if (id === 'view-no-procede') return renderNoProcede();
   return setView(id);
 }
 
@@ -319,7 +320,12 @@ async function api(path, { method = 'GET', body, formData } = {}) {
   try { json = await respuesta.json(); } catch { /* respuesta sin cuerpo */ }
 
   if (!respuesta.ok || json?.ok === false) {
-    throw new Error(json?.error?.message || 'Algo salió mal. Intenta de nuevo.');
+    // `code` viaja aparte del mensaje para que un llamador pueda reaccionar a
+    // un error concreto (p. ej. `SOLICITUD_NO_PROCEDE`) sin comparar contra el
+    // texto en español, que es para leer, no para bifurcar sobre él.
+    const error = new Error(json?.error?.message || 'Algo salió mal. Intenta de nuevo.');
+    error.code = json?.error?.code;
+    throw error;
   }
   return json?.data;
 }
@@ -815,6 +821,16 @@ async function subirDocumento(file, tipo, beneficiarioId, uploadEl) {
     // en pantalla que ese papel ya está mandado. Repintar restaura también el
     // ícono, que `pintarPreview` había sustituido.
     recordarPreview(beneficiarioId, tipo, null);
+
+    // Carrera: RH marcó la solicitud `no_procede` mientras esta subida iba a
+    // mitad de camino. No es un error de ESTE archivo —restaurar el renglón
+    // de subida prometería que puede reintentarlo, y ya no puede—, así que la
+    // pantalla entera se rederiva del estado actual en vez de quedarse aquí.
+    if (err.code === 'SOLICITUD_NO_PROCEDE') {
+      await refrescarYMostrar();
+      return;
+    }
+
     snackbar(err.message);
     ayuda.textContent = ayudaOriginal;
     if (cta) cta.textContent = ctaOriginal;
@@ -1183,6 +1199,24 @@ async function abrirRegreso(token) {
 }
 
 /**
+ * Carrera con RH: el trabajador tenía la página abierta cuando marcaron su
+ * solicitud como `no_procede`, y una subida o un reenvío que iba a mitad de
+ * camino se topa con el 409 `SOLICITUD_NO_PROCEDE`. No es un error suelto que
+ * mostrar en un snackbar —el trabajador no hizo nada mal—, así que se vuelve
+ * a pedir la solicitud y se rederiva la pantalla del estado que tiene AHORA,
+ * igual que hace cualquier otro regreso de este flujo.
+ */
+async function refrescarYMostrar() {
+  try {
+    state.solicitud = await api(`/api/public/apoyos/solicitudes/${state.token}`);
+  } catch (err) {
+    snackbar(err.message);
+    return;
+  }
+  mostrarSolicitud();
+}
+
+/**
  * Decide qué pantalla le toca al estado ACTUAL de la solicitud.
  *
  * Existe porque antes no existía: cada camino —carga con `?t=`, rescate por
@@ -1194,11 +1228,16 @@ async function abrirRegreso(token) {
  * leía.
  *
  * El orden importa: lo que RH decidió pesa más que el conteo de papeles.
+ * `no_procede` va PRIMERO incluso que `rechazada` (contrato de la regla de
+ * bajas, mig. 183): es el único estado TERMINAL —rechazada es recuperable,
+ * el trabajador corrige y reenvía; no_procede no— y por eso pesa más que
+ * cualquier otra lectura del estado.
  */
 function mostrarSolicitud() {
   const s = state.solicitud;
   if (!s) return;
-  if (s.estado === 'rechazada') renderRechazo();
+  if (s.estado === 'no_procede') renderNoProcede();
+  else if (s.estado === 'rechazada') renderRechazo();
   else if (s.completo) renderAcuse();
   else renderRegreso();
 }
@@ -1280,6 +1319,25 @@ function renderRechazo() {
 }
 
 /**
+ * RH determinó que este registro no procede — por ejemplo, baja del
+ * trabajador antes de la fecha de corte del programa (contrato de la regla de
+ * bajas, mig. 183). A diferencia del rechazo, aquí no hay papel que corregir
+ * ni reenvío que mandar: es un estado TERMINAL, sin ninguna acción posible
+ * del lado del trabajador. `motivo_no_procede` lo escribe RH y viaja tal
+ * cual, nunca un literal fijo — es lo único que le explica por qué. El
+ * respaldo sólo cubre que la solicitud llegue sin motivo, algo que el CHECK
+ * del backend no debería permitir; no reemplaza uno real.
+ */
+function renderNoProcede() {
+  const s = state.solicitud;
+  $('#no-procede-folio').textContent = s.folio;
+  $('#no-procede-sub').textContent = `${s.nombre} · folio ${s.folio}`;
+  $('#no-procede-motivo').textContent = s.motivo_no_procede
+    || 'Recursos Humanos determinó que este registro no procede.';
+  setView('view-no-procede');
+}
+
+/**
  * Avisa a RH que ya quedó. Explícito y con confirmación en pantalla: para el
  * trabajador, este botón es el equivalente a entregar los papeles en la
  * ventanilla, y necesita ver que se recibieron.
@@ -1296,6 +1354,14 @@ async function reenviar(botón) {
     snackbar('Listo. Recursos Humanos va a revisar tus papeles otra vez.');
     mostrarSolicitud();
   } catch (err) {
+    // Misma carrera que en `subirDocumento`: RH marcó `no_procede` mientras
+    // el trabajador tenía la pantalla de rechazo abierta. Rederivar en vez de
+    // reactivar un botón «enviar de nuevo» que ya no aplica a nada.
+    if (err.code === 'SOLICITUD_NO_PROCEDE') {
+      await refrescarYMostrar();
+      return;
+    }
+
     snackbar(err.message);
     botón.disabled = false;
     botón.textContent = textoOriginal;
@@ -1593,6 +1659,11 @@ function montarConsulta() {
   $('#btn-subir-ahora').addEventListener('click', renderRegreso);
   $('#btn-ver-acuse').addEventListener('click', renderAcuse);
   $('#btn-ver-papeles').addEventListener('click', renderRegreso);
+
+  // Retrocede de verdad (decisión 15), igual que los demás «Regresar» de la
+  // página: si no hay nada nuestro detrás —se llegó directo por el link
+  // `?t=`—, cae al inicio, que sí ofrece una salida («Ver mi registro»).
+  $('#btn-volver-no-procede')?.addEventListener('click', () => volverAtras(irAlInicio));
 
   $('#btn-reenviar').addEventListener('click', (e) => {
     const botón = e.currentTarget;
