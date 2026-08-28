@@ -502,6 +502,30 @@ img, svg { display: block; max-width: 100%; }
    está ocupado. */
 .btn[disabled] { opacity: 0.5; pointer-events: none; }
 
+/* ── Spinner de espera (dentro del botón) ──
+   Antes, esperar al servidor era sólo un texto estático («Guardando…») y el
+   botón atenuado por `.btn[disabled]`: sin nada que se mueva, en la red de
+   una planta —donde pasan varios segundos entre el toque y la respuesta— eso
+   se lee «se trabó», no «está trabajando». El aro usa `currentColor`, así
+   que hereda el color del texto tanto en `btn-filled` como en `btn-outlined`
+   sin declarar nada aparte. Reusa `@keyframes spin`, ya definido más abajo
+   para el `.spinner` de pantalla completa: mismo giro, sólo cambia cuánto
+   tarda. */
+.btn-spinner {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Más lento, no estático: un aro quieto dentro de un botón ocupado vuelve a
+     leerse «se trabó», que es justo lo que este indicador vino a evitar. */
+  .btn-spinner { animation-duration: 1.6s; }
+}
+
 /* ── «Todavía no» ≠ «no funciono» ──
    El botón de reenviar salía con `disabled`: atenuado, sordo al toque y sin
    state layer. Para quien no domina un celular, un botón grande que dice lo

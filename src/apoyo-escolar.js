@@ -331,6 +331,48 @@ async function api(path, { method = 'GET', body, formData } = {}) {
 }
 
 // ============================================================
+// Botón ocupado (espera de red)
+// ============================================================
+
+/**
+ * Deja un botón «ocupado» mientras espera una llamada a `api()`: guarda su
+ * contenido tal cual estaba, fija el ancho actual para que el botón no salte
+ * de tamaño al cambiar el texto, lo deshabilita y pinta un spinner girando
+ * junto al texto de progreso («Guardando…», «Enviando…»…). Devuelve
+ * `liberar()`, que regresa el botón a como estaba.
+ *
+ * 🐞 Antes cada llamador hacía `botón.textContent = 'Guardando…'` a mano: sin
+ * indicador animado, un texto estático con puntos suspensivos y un botón
+ * atenuado se leen como «se trabó» en un celular con la red de una planta. Y
+ * `textContent = textoOriginal` perdía el `<svg>` de flecha que traía el
+ * botón «Continuar» al restaurarlo — el snapshot debe ser `innerHTML`, no
+ * `textContent`.
+ */
+function ocupar(botón, texto) {
+  const contenidoOriginal = botón.innerHTML;
+  botón.style.minWidth = `${botón.offsetWidth}px`;
+  botón.disabled = true;
+  botón.setAttribute('aria-busy', 'true');
+
+  // DOM, no interpolación de HTML: `texto` es siempre un literal fijo de este
+  // archivo, pero construirlo así evita el hábito de meter datos en HTML.
+  botón.textContent = '';
+  const spinner = document.createElement('span');
+  spinner.className = 'btn-spinner';
+  spinner.setAttribute('aria-hidden', 'true');
+  const etiqueta = document.createElement('span');
+  etiqueta.textContent = texto;
+  botón.append(spinner, etiqueta);
+
+  return function liberar() {
+    botón.innerHTML = contenidoOriginal;
+    botón.removeAttribute('aria-busy');
+    botón.disabled = false;
+    botón.style.minWidth = '';
+  };
+}
+
+// ============================================================
 // Borrador local (no perder la captura)
 // ============================================================
 
@@ -645,9 +687,7 @@ function edadEnAnios(fechaISO) {
 // ============================================================
 
 async function crearSolicitud(botón) {
-  const textoOriginal = botón.textContent;
-  botón.disabled = true;
-  botón.textContent = 'Guardando…';
+  const liberar = ocupar(botón, 'Guardando…');
 
   try {
     const data = await api(`/api/public/apoyos/${PROGRAMA}/solicitudes`, {
@@ -692,8 +732,7 @@ async function crearSolicitud(botón) {
   } catch (err) {
     snackbar(err.message);
   } finally {
-    botón.disabled = false;
-    botón.textContent = textoOriginal;
+    liberar();
   }
 }
 
@@ -1343,28 +1382,31 @@ function renderNoProcede() {
  * ventanilla, y necesita ver que se recibieron.
  */
 async function reenviar(botón) {
-  const textoOriginal = botón.textContent;
-  botón.disabled = true;
-  botón.textContent = 'Enviando…';
+  const liberar = ocupar(botón, 'Enviando…');
 
   try {
     state.solicitud = await api(`/api/public/apoyos/solicitudes/${state.token}/reenviar`, {
       method: 'POST',
     });
     snackbar('Listo. Recursos Humanos va a revisar tus papeles otra vez.');
+    // El botón se libera aunque la vista se vaya a re-renderizar: si
+    // `mostrarSolicitud()` cae otra vez en `view-rechazo` (o el trabajador
+    // vuelve a esta pantalla más tarde), tiene que verse como «Volver a
+    // enviar», no como el spinner congelado de la última llamada.
+    liberar();
     mostrarSolicitud();
   } catch (err) {
     // Misma carrera que en `subirDocumento`: RH marcó `no_procede` mientras
     // el trabajador tenía la pantalla de rechazo abierta. Rederivar en vez de
     // reactivar un botón «enviar de nuevo» que ya no aplica a nada.
     if (err.code === 'SOLICITUD_NO_PROCEDE') {
+      liberar();
       await refrescarYMostrar();
       return;
     }
 
     snackbar(err.message);
-    botón.disabled = false;
-    botón.textContent = textoOriginal;
+    liberar();
   }
 }
 
@@ -1708,8 +1750,7 @@ function montarRescate() {
     }
 
     const botón = form.querySelector('button[type="submit"]');
-    botón.disabled = true;
-    botón.textContent = 'Buscando…';
+    const liberar = ocupar(botón, 'Buscando…');
 
     try {
       const data = await api('/api/public/apoyos/rescate', {
@@ -1725,8 +1766,7 @@ function montarRescate() {
       // distingue, para que nadie pueda cosechar folios probando.
       snackbar('No encontramos un registro con ese folio y número de acceso.');
     } finally {
-      botón.disabled = false;
-      botón.textContent = 'Buscar mi registro';
+      liberar();
     }
   });
 }
