@@ -1455,7 +1455,7 @@ function renderOtorgamiento() {
   if (o.deposito === 'tarjeta_gainco') deposito = 'Se deposita en tu tarjeta GAINCO';
   else if (o.deposito === 'clabe') {
     deposito = `Se deposita en tu cuenta CLABE terminación ····${o.clabe_terminacion}`;
-  } else deposito = 'Recursos Humanos te contactará para el depósito';
+  } else deposito = 'Se deposita en la cuenta donde recibes tu pago';
   $('#otorgamiento-deposito').textContent = `${deposito}. Fecha de pago: ${formatearFecha(o.fecha_pago)}.`;
 
   // Ver la nota de `hijosSinApoyo`: casi nunca tiene algo que mostrar. Tono
