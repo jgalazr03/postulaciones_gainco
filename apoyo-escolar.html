@@ -417,6 +417,59 @@
         </div>
       </section>
 
+      <!-- ══ OTORGAMIENTO (apoyo aprobado, ya con monto) ══
+           RH validó la solicitud y el backend calculó cuánto le toca
+           (`otorgamiento`, campo agregado 2026-08-31 para el pago del
+           miércoles 2-sep). Es un caso MÁS ESPECÍFICO del acuse verde de
+           arriba, no un estado aparte: `mostrarSolicitud()` sólo cae aquí
+           cuando la solicitud ya está `completo` Y el backend ya resolvió el
+           monto; si el programa todavía no tiene monto definido, sigue
+           cayendo en el acuse genérico de siempre. -->
+      <section id="view-otorgamiento" class="hidden">
+        <div class="receipt">
+          <div class="receipt-icon ok">
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5"/>
+            </svg>
+          </div>
+
+          <h1 class="headline">Tu apoyo quedó aprobado</h1>
+          <p class="body" id="otorgamiento-sub"></p>
+
+          <div class="panel panel-ok" id="otorgamiento-detalle">
+            <div class="label">Tus hijos con apoyo</div>
+            <ul class="missing-list" id="otorgamiento-hijos"></ul>
+          </div>
+
+          <p class="body" style="font-size:17px;font-weight:700" id="otorgamiento-monto"></p>
+          <p class="body" style="font-size:15px;line-height:21px" id="otorgamiento-deposito"></p>
+
+          <!-- Casi nunca tiene contenido — ver la nota de `hijosSinApoyo` en
+               el JS. Tono neutro (ni rojo ni ámbar): el apoyo YA se aprobó, y
+               esto es una revisión aparte, no una amenaza sobre ese dinero. -->
+          <div class="panel panel-neutral hidden" id="otorgamiento-pendientes">
+            <div class="label">Seguimos revisando</div>
+            <ul class="missing-list" id="otorgamiento-pendientes-lista"></ul>
+          </div>
+
+          <p class="body-sm">
+            ¿Algo no cuadra? Acude a Recursos Humanos con tu folio.
+          </p>
+
+          <div class="folio">
+            <span>Tu folio</span>
+            <b id="otorgamiento-folio">—</b>
+          </div>
+
+          <!-- Ninguna pantalla es un punto final: «Regresar» retrocede de
+               verdad — el inicio, a donde cae por respaldo, ofrece «Ver mi
+               registro» / «Buscar con folio». -->
+          <button type="button" class="btn btn-text" id="btn-volver-otorgamiento">
+            Regresar
+          </button>
+        </div>
+      </section>
+
       <!-- ══ REGRESO (faltan papeles) ═════════════════════ -->
       <section id="view-regreso" class="hidden">
         <h1 class="headline" id="regreso-titulo">Te faltan papeles</h1>

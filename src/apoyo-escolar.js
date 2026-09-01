@@ -67,7 +67,8 @@ const hide = (el) => el && el.classList.add('hidden');
 
 const VISTAS = [
   'view-loading', 'view-cerrado', 'view-inicio', 'view-form',
-  'view-acuse', 'view-regreso', 'view-rechazo', 'view-no-procede', 'view-rescate',
+  'view-acuse', 'view-otorgamiento', 'view-regreso', 'view-rechazo',
+  'view-no-procede', 'view-rescate',
 ];
 
 /**
@@ -196,6 +197,7 @@ function aplicarVista(id) {
   if (id === 'view-form' && state.paso < 3) return mostrarSolicitud();
 
   if (id === 'view-acuse') return renderAcuse();
+  if (id === 'view-otorgamiento') return renderOtorgamiento();
   if (id === 'view-regreso') return renderRegreso();
   if (id === 'view-rechazo') return renderRechazo();
   if (id === 'view-no-procede') return renderNoProcede();
@@ -1271,12 +1273,21 @@ async function refrescarYMostrar() {
  * bajas, mig. 183): es el único estado TERMINAL —rechazada es recuperable,
  * el trabajador corrige y reenvía; no_procede no— y por eso pesa más que
  * cualquier otra lectura del estado.
+ *
+ * `otorgamiento` (backend 2026-08-31, pago del miércoles 2-sep) se revisa
+ * ANTES que `completo`: el backend sólo lo calcula (`calcularOtorgamientoPublico`)
+ * cuando la solicitud YA está validada y completa, así que es un caso MÁS
+ * específico del mismo `completo` que ya cae en `renderAcuse()` — nunca un
+ * estado aparte. Si `otorgamiento` viene `null` (programa sin monto definido
+ * todavía, o activo al corte sin resolver de forma concluyente) la pantalla
+ * sigue siendo exactamente la de siempre.
  */
 function mostrarSolicitud() {
   const s = state.solicitud;
   if (!s) return;
   if (s.estado === 'no_procede') renderNoProcede();
   else if (s.estado === 'rechazada') renderRechazo();
+  else if (s.otorgamiento) renderOtorgamiento();
   else if (s.completo) renderAcuse();
   else renderRegreso();
 }
@@ -1374,6 +1385,100 @@ function renderNoProcede() {
   $('#no-procede-motivo').textContent = s.motivo_no_procede
     || 'Recursos Humanos determinó que este registro no procede.';
   setView('view-no-procede');
+}
+
+/** Mismas opciones que el `<select>` del paso 2 — es el único vocabulario que existe. */
+const NIVELES = {
+  preescolar: 'Kínder / preescolar',
+  primaria: 'Primaria',
+  secundaria: 'Secundaria',
+  preparatoria: 'Preparatoria',
+  universidad: 'Universidad',
+};
+
+/** 3800 → '$3,800'. El apoyo se otorga en pesos enteros, sin centavos. */
+function formatearMonto(monto) {
+  return new Intl.NumberFormat('es-MX', {
+    style: 'currency', currency: 'MXN', maximumFractionDigits: 0,
+  }).format(monto);
+}
+
+/**
+ * Hijos de la solicitud que NO quedaron reflejados en `otorgamiento.hijos`, o
+ * que sí quedaron pero con algún documento rechazado.
+ *
+ * En la práctica esto casi nunca dispara: `calcularOtorgamientoPublico` (el
+ * backend) exige `faltantes.completo` —cero rechazados, cero faltantes— antes
+ * de calcular el otorgamiento, así que cuando esta pantalla se muestra TODOS
+ * los beneficiarios ya están en `otorgamiento.hijos` sin ningún papel rojo.
+ * Se comprueba de todos modos porque el trabajador puede subir un papel nuevo
+ * —o RH puede rechazar uno que antes estaba en verde— DESPUÉS de que esta
+ * misma respuesta ya viajó, y esta pantalla no vuelve a pedirla sola.
+ */
+function hijosSinApoyo(s) {
+  const otorgados = new Set((s.otorgamiento?.hijos || []).map((h) => h.nombre));
+  return (s.beneficiarios || [])
+    .map((b) => {
+      const rechazado = (b.documentos || []).find((d) => d.estado === 'rechazado');
+      if (otorgados.has(b.nombre) && !rechazado) return null;
+      return { nombre: b.nombre, motivo: rechazado?.motivo || null };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * RH ya validó la solicitud y el backend calculó cuánto le toca
+ * (`otorgamiento`, backend 2026-08-31, pago del miércoles 2-sep). Sólo se
+ * llega aquí cuando `otorgamiento` no es `null` — ver la nota en
+ * `mostrarSolicitud()`. Nunca se muestra `monto_por_hijo` suelto, sólo el
+ * total ya multiplicado: mismo criterio que aplica el backend al construirlo.
+ */
+function renderOtorgamiento() {
+  const s = state.solicitud;
+  const o = s.otorgamiento;
+
+  $('#otorgamiento-sub').textContent = `${s.nombre} · folio ${s.folio}`;
+  $('#otorgamiento-folio').textContent = s.folio;
+
+  const listaHijos = $('#otorgamiento-hijos');
+  listaHijos.textContent = '';
+  o.hijos.forEach((h) => {
+    const li = document.createElement('li');
+    const nivel = h.nivel ? (NIVELES[h.nivel] || h.nivel) : null;
+    li.innerHTML = `<span><b>${escapar(h.nombre)}</b>${nivel ? ` — ${escapar(nivel)}` : ''}</span>`;
+    listaHijos.append(li);
+  });
+
+  $('#otorgamiento-monto').textContent = `Se te otorgó: ${formatearMonto(o.monto_total)}`;
+
+  let deposito;
+  if (o.deposito === 'tarjeta_gainco') deposito = 'Se deposita en tu tarjeta GAINCO';
+  else if (o.deposito === 'clabe') {
+    deposito = `Se deposita en tu cuenta CLABE terminación ····${o.clabe_terminacion}`;
+  } else deposito = 'Recursos Humanos te contactará para el depósito';
+  $('#otorgamiento-deposito').textContent = `${deposito}. Fecha de pago: ${formatearFecha(o.fecha_pago)}.`;
+
+  // Ver la nota de `hijosSinApoyo`: casi nunca tiene algo que mostrar. Tono
+  // neutro a propósito —ni rojo ni ámbar— porque el apoyo YA está aprobado;
+  // esto es una revisión aparte, no una amenaza sobre el dinero que se acaba
+  // de anunciar arriba.
+  const pendientes = hijosSinApoyo(s);
+  const panelPendientes = $('#otorgamiento-pendientes');
+  if (pendientes.length) {
+    const listaPendientes = $('#otorgamiento-pendientes-lista');
+    listaPendientes.textContent = '';
+    pendientes.forEach((p) => {
+      const li = document.createElement('li');
+      const detalle = p.motivo ? escapar(p.motivo) : 'seguimos revisando su expediente';
+      li.innerHTML = `<span>De <b>${escapar(p.nombre)}</b>: ${detalle}</span>`;
+      listaPendientes.append(li);
+    });
+    show(panelPendientes);
+  } else {
+    hide(panelPendientes);
+  }
+
+  setView('view-otorgamiento');
 }
 
 /**
@@ -1706,6 +1811,7 @@ function montarConsulta() {
   // página: si no hay nada nuestro detrás —se llegó directo por el link
   // `?t=`—, cae al inicio, que sí ofrece una salida («Ver mi registro»).
   $('#btn-volver-no-procede')?.addEventListener('click', () => volverAtras(irAlInicio));
+  $('#btn-volver-otorgamiento')?.addEventListener('click', () => volverAtras(irAlInicio));
 
   $('#btn-reenviar').addEventListener('click', (e) => {
     const botón = e.currentTarget;

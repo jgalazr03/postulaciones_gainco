@@ -774,6 +774,12 @@ img, svg { display: block; max-width: 100%; }
 #rechazo-accion { margin-top: 32px; }    /* zona de acción */
 #rechazo-oficina { margin-top: 16px; }
 
+/* ── Otorgamiento ── mismo criterio: agrupado por relación, por id. */
+#otorgamiento-sub { margin-top: 8px; }         /* pegado a su título */
+#otorgamiento-detalle { margin-top: 24px; }    /* bloque aparte */
+#otorgamiento-deposito { margin-top: 8px; }    /* pegado al monto: mismo mensaje */
+#otorgamiento-pendientes { margin-top: 24px; } /* bloque aparte */
+
 /* `.receipt` centra sus hijos, así que un bloque que debe ocupar el ancho
    completo tiene que pedirlo — y su texto vuelve a la izquierda, porque una
    instrucción de varias líneas centrada se lee peor. */
@@ -804,6 +810,8 @@ img, svg { display: block; max-width: 100%; }
 .panel-warn { background: var(--md-warning-container); color: var(--md-on-warning-container); }
 .panel-info { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
 .panel-error { background: var(--md-error-container); color: var(--md-on-error-container); }
+.panel-ok { background: var(--md-success-container); color: var(--md-on-success-container); }
+.panel-neutral { background: var(--md-surface-highest); color: var(--md-on-surface-variant); }
 .panel b { font-weight: 700; }
 
 .missing-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
