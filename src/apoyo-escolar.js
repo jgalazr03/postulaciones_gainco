@@ -1689,7 +1689,7 @@ function pintarInicio() {
 
     show($('#btn-otro-registro'));
   } else {
-    continuar.textContent = 'Ya me registré, me falta subir papeles';
+    continuar.textContent = 'Ya me registré';
     continuar.classList.remove('btn-filled', 'is-first');
     continuar.classList.add('btn-outlined');
 
