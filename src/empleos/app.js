@@ -22,7 +22,7 @@ import { tarjetaDoc as tarjetaDocP, mensajeSubida, subeConProgreso, TEXTO_LENTA 
 import { iconoDePuesto } from './iconos/index.js'
 import { ISOTIPO, UI, DIBUJOS } from './ui-iconos.js'
 import {
-  esc, fechaLarga, pesos, PERIODO, EN_PERIODO, limpiaTelefono, telefonoBonito, problemaTelefono,
+  esc, fechaLarga, pesos, PERIODO, limpiaTelefono, telefonoBonito, problemaTelefono,
   fechaValida, fechaIso, edadAproximada, MESES, turnoTexto,
 } from './formato.js'
 
@@ -488,28 +488,22 @@ const V = {
     const filas = []
     if (v.sueldo_semanal_neto != null) filas.push(['Sueldo', sueldoFila(v), 'dinero'])
     if (v.bono_transporte != null) {
-      filas.push(['Bono de transporte', `${pesos(v.bono_transporte)} ${PERIODO[per]}<small>${esc(v.bono_transporte_condicion || `Si no faltas ${EN_PERIODO[per]}`)}</small>`])
+      filas.push(['Bono de transporte', `${pesos(v.bono_transporte)} ${PERIODO[per]}`])
     }
     if (v.bono_asistencia != null) {
-      filas.push(['Bono de asistencia', `${pesos(v.bono_asistencia)} ${PERIODO[per]}${v.bono_asistencia_condicion ? `<small>${esc(v.bono_asistencia_condicion)}</small>` : ''}`])
+      filas.push(['Bono de asistencia', `${pesos(v.bono_asistencia)} ${PERIODO[per]}`])
     }
     if (v.turno) filas.push(['Turno', esc(turnoTexto(v.turno))])
     if (v.horario) filas.push(['Horario', esc(v.horario), v.horario.length > 28 ? 'largo' : ''])
-    const vigente = fechaLarga(v.vigente_al)
-    const linea =
-      v.sueldo_semanal_neto != null
-        ? `Es un aproximado, ya con IMSS e impuestos. Lo que recibes depende de los días que trabajes y de tus descuentos personales, como Infonavit o pensión.${vigente ? ` Vigente al ${vigente}.` : ''}`
-        : vigente
-          ? `Vigente al ${vigente}.`
-          : ''
+    // Decisión del dueño (30 nov): el detalle no lleva la nota del sueldo («Es un aproximado…»,
+    // «Vigente al…») ni la condición de los bonos; eso lo explica RH al candidato.
     return {
       html: `${barra('Vacante')}<main class="contenido">
         <div class="cabeza-vacante">${icono(v, true)}<div><h1 tabindex="-1">${esc(nombreVacante(v))}</h1><p class="sub">${esc(lugar(v))}</p></div></div>
         <md-text-button class="compartir" data-a="compartir">${UI.compartir.replace('<svg', '<svg slot="icon"')}Compartir</md-text-button>
         ${filas.length ? `<dl class="datos">${filas.map((f) => `<div class="${f[2] === 'largo' ? 'apilado' : ''}"><dt>${f[0]}</dt><dd class="${f[2] || ''}">${f[1]}</dd></div>`).join('')}</dl>` : ''}
-        ${linea ? `<p class="ayuda" style="margin-top:-6px">${linea}</p>` : ''}
-        ${v.requisitos && v.requisitos.length ? `<h2>Lo que necesitas</h2><ul class="lista">${v.requisitos.map((r) => `<li>${UI.ok}<span>${esc(r)}</span></li>`).join('')}</ul>` : ''}
-        <h2>Lo que ofrecemos</h2><div class="ofrece">${OFRECE.map((o) => `<div>${DIBUJOS[o[0]]}<span>${o[1]}</span></div>`).join('')}</div>
+        ${v.requisitos && v.requisitos.length ? `<h2>Requisitos</h2><ul class="lista">${v.requisitos.map((r) => `<li>${UI.ok}<span>${esc(r)}</span></li>`).join('')}</ul>` : ''}
+        <h2>Ofrecemos</h2><div class="ofrece">${OFRECE.map((o) => `<div>${DIBUJOS[o[0]]}<span>${o[1]}</span></div>`).join('')}</div>
         <h2>Cómo es el proceso para entrar</h2>${proceso(false, v.requiere_probeta)}
       </main><div class="pie"><md-filled-button data-a="empezar">Postularme</md-filled-button></div>`,
     }
