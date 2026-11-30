@@ -74,7 +74,7 @@ const vacante = () => S.vacantes.find((v) => v.id === S.vacId) || null
 const nombreVacante = (v) => v.titulo || v.puesto
 const puestoTexto = () => {
   const v = vacante()
-  return v ? v.puesto : S.d.puestoLibre || 'el puesto'
+  return v ? nombreVacante(v) : S.d.puestoLibre || 'el puesto'
 }
 // El sueldo se publica SIEMPRE como aproximado y atado a la semana completa (decisión del dueño,
 // 2026-11-30): ni «desde» ni cifra cerrada, que se leen como promesa de un mínimo. `sueldo_desde`
@@ -467,7 +467,7 @@ const V = {
         <p class="ayuda">Si algo está mal, toca «Regresar» arriba para corregirlo.</p>`
     }
     const v = vacante()
-    const titulo = v ? `${v.puesto} · ${[v.planta, v.ciudad].filter(Boolean).join(' ')}` : 'Tu postulación'
+    const titulo = v ? `${nombreVacante(v)} · ${[v.planta, v.ciudad].filter(Boolean).join(' ')}` : 'Tu postulación'
     const ultimo = p === 'enviar'
     let etiqueta = ultimo ? 'Enviar mi postulación' : p === 'documentos' && faltan() ? 'Seguir, subo el resto después' : 'Siguiente'
     if (S.ocupado) etiqueta = ultimo ? 'Enviando…' : 'Guardando…'
