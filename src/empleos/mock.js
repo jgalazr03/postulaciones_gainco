@@ -1,0 +1,243 @@
+// Servidor simulado para desarrollo (VITE_EMPLEOS_MOCK=1). Implementa la forma EXACTA del
+// contrato (CONTRATO.md §Rutas públicas) y sus reglas, sin ser más permisivo: rechaza claves
+// desconocidas en el cuerpo, valida enums y aplica los mismos errores. Guarda en localStorage
+// para poder probar «cierro y vuelvo».
+//
+// Escenarios por query string (sólo aquí): ?mock=cerrado (postulaciones_abiertas=false),
+// ?mock=caido (el servidor no responde), ?mock=limite (429 en los POST),
+// ?mock=fallasubida (la primera subida de cada parte se cae por red).
+
+import { ErrorApi } from './api.js'
+
+const AVISO_VERSION = '2026-11-30'
+const CIUDADES = ['Monterrey', 'Saltillo', 'Monclova']
+const TIEMPOS = ['menos_1', '1_3', '3_mas']
+const ANIOS = ['sin_experiencia', 'menos_1', '1_3', '3_mas']
+const MAX_BYTES = 10 * 1024 * 1024
+
+const VACANTES = [
+  {
+    id: '6f1c2a10-0000-4000-8000-000000000001', puesto: 'Soldador', titulo: 'Soldador', ciudad: 'Monterrey', planta: 'NEMAK',
+    turno: 'Rolado', horario: 'Turnos de 8 horas, de lunes a sábado',
+    sueldo_semanal_neto: 4080, bono_transporte: 300, bono_transporte_condicion: 'Si no faltas en la semana',
+    bono_asistencia: 400, bono_asistencia_condicion: 'Si llegas puntual toda la semana', bonos_periodo: 'semana',
+    requisitos: ['1 año o más soldando con microalambre (MIG)', 'Saber leer un plano sencillo', 'Poder rolar turnos'],
+    requiere_probeta: true, icono: 'soldador', vigente_al: '2026-11-30',
+  },
+  {
+    id: '6f1c2a10-0000-4000-8000-000000000002', puesto: 'Ayudante General', titulo: 'Ayudante General', ciudad: 'Saltillo', planta: null,
+    turno: '2do turno', horario: '15:00 a 23:00, de lunes a sábado',
+    sueldo_semanal_neto: 2640.5, bono_transporte: 250, bono_transporte_condicion: null,
+    bono_asistencia: null, bono_asistencia_condicion: null, bonos_periodo: 'semana',
+    requisitos: ['No se necesita experiencia', 'Ganas de aprender y de trabajar en equipo'],
+    requiere_probeta: false, icono: null, vigente_al: '2026-11-28',
+  },
+]
+
+const CATALOGO = [
+  { clave: 'SOLICITUD_ELABORADA', etiqueta: 'Solicitud de empleo llena', obligatorio: true, partes: 2 },
+  { clave: 'INE', etiqueta: 'INE', obligatorio: false, partes: 2 },
+  { clave: 'CURP', etiqueta: 'CURP', obligatorio: false, partes: 1 },
+  { clave: 'COMPROBANTE_DOMICILIO', etiqueta: 'Comprobante de domicilio', obligatorio: false, partes: 1 },
+  { clave: 'NSS', etiqueta: 'Número de Seguro Social', obligatorio: false, partes: 1 },
+  { clave: 'ACTA_NACIMIENTO', etiqueta: 'Acta de nacimiento', obligatorio: false, partes: 1 },
+]
+
+const CLAVE_DB = 'gainco_empleos_mock_db'
+const escenario = () => new URLSearchParams(location.search).get('mock') || ''
+const espera = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function leeDb() {
+  try {
+    return JSON.parse(localStorage.getItem(CLAVE_DB)) || { postulaciones: [] }
+  } catch {
+    return { postulaciones: [] }
+  }
+}
+function guardaDb(db) {
+  try {
+    localStorage.setItem(CLAVE_DB, JSON.stringify(db))
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+const falla = (status, code, message) => {
+  throw new ErrorApi(status, code, message)
+}
+const invalido = (message) => falla(400, 'VALIDATION_ERROR', message)
+
+function hoyMexico() {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  return p.split('-').map(Number)
+}
+function edad(iso) {
+  const [a, m, d] = iso.split('-').map(Number)
+  const [ha, hm, hd] = hoyMexico()
+  let e = ha - a
+  if (hm < m || (hm === m && hd < d)) e--
+  return e
+}
+function fechaOk(iso) {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false
+  const [a, m, d] = iso.split('-').map(Number)
+  const f = new Date(Date.UTC(a, m - 1, d))
+  return f.getUTCFullYear() === a && f.getUTCMonth() === m - 1 && f.getUTCDate() === d
+}
+
+function vista(p) {
+  const documentos = CATALOGO.map((c) => {
+    const partes = []
+    for (let n = 1; n <= c.partes; n++) {
+      const a = p.archivos[`${c.clave}:${n}`]
+      partes.push({ parte: n, subido: !!a, es_pdf: !!(a && a.pdf) })
+    }
+    let completo = partes.every((x) => x.subido)
+    if (c.clave === 'SOLICITUD_ELABORADA' && partes[0].subido && partes[0].es_pdf) completo = true
+    return { clave: c.clave, etiqueta: c.etiqueta, obligatorio: c.obligatorio, partes_requeridas: c.partes, completo, partes }
+  })
+  return {
+    nombre_pila: p.nombre.trim().split(/\s+/)[0],
+    puesto: p.puesto,
+    enviada: !!p.enviada_at,
+    solicitud_completa: documentos.find((d) => d.clave === 'SOLICITUD_ELABORADA').completo,
+    documentos,
+  }
+}
+
+const PERMITIDAS = ['vacante_id', 'puesto_interes_otro', 'ciudad_interes', 'nombre', 'telefono', 'fecha_nacimiento',
+  'primer_empleo', 'experiencia_laboral', 'experiencia_anios', 'experiencia_detalle', 'acepta_aviso', 'aviso_version', 'website']
+
+function validaAlta(b) {
+  if (!b || typeof b !== 'object') invalido('Cuerpo inválido')
+  const sobra = Object.keys(b).filter((k) => !PERMITIDAS.includes(k))
+  if (sobra.length) invalido(`Campos no permitidos: ${sobra.join(', ')}`)
+  if (b.website) invalido('Solicitud inválida')
+  if (b.vacante_id !== undefined) {
+    if (!VACANTES.some((v) => v.id === b.vacante_id)) falla(404, 'VACANTE_NO_ENCONTRADA', 'La vacante ya no está disponible')
+  } else {
+    if (typeof b.puesto_interes_otro !== 'string' || !b.puesto_interes_otro.trim()) invalido('puesto_interes_otro requerido')
+    if (!CIUDADES.includes(b.ciudad_interes)) invalido('ciudad_interes inválida')
+  }
+  if (typeof b.nombre !== 'string' || b.nombre.trim().length < 3) invalido('nombre requerido')
+  if (typeof b.telefono !== 'string' || !/^\d{10}$/.test(b.telefono)) invalido('telefono debe tener 10 dígitos')
+  if (!fechaOk(b.fecha_nacimiento)) invalido('fecha_nacimiento inválida')
+  if (typeof b.primer_empleo !== 'boolean') invalido('primer_empleo requerido')
+  if (!Array.isArray(b.experiencia_laboral)) invalido('experiencia_laboral requerido')
+  for (const x of b.experiencia_laboral) {
+    if (!x || typeof x.empresa !== 'string' || !x.empresa.trim() || !TIEMPOS.includes(x.tiempo) || Object.keys(x).length !== 2)
+      invalido('experiencia_laboral inválida')
+  }
+  if (!b.primer_empleo && b.experiencia_laboral.length < 1) invalido('experiencia_laboral requiere al menos una empresa')
+  if (!ANIOS.includes(b.experiencia_anios)) invalido('experiencia_anios inválido')
+  if (typeof b.experiencia_detalle !== 'string' || b.experiencia_detalle.trim().length < 3) invalido('experiencia_detalle muy corto')
+  if (b.acepta_aviso !== true) invalido('acepta_aviso debe ser true')
+  if (typeof b.aviso_version !== 'string' || !b.aviso_version) invalido('aviso_version requerido')
+  if (edad(b.fecha_nacimiento) < 18) falla(422, 'EDAD_MINIMA', 'Debes tener al menos 18 años')
+}
+
+async function tipoPorContenido(blob) {
+  const b = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg'
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png'
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45) return 'image/webp'
+  if (b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) return 'application/pdf'
+  return null
+}
+
+const nuevoToken = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) => x.toString(16).padStart(2, '0')).join('')
+
+export function crearMock() {
+  const fallasHechas = new Set()
+
+  async function pedir(metodo, ruta, json) {
+    await espera(450)
+    const esc = escenario()
+    if (esc === 'caido') falla(0, 'SIN_CONEXION')
+    if (esc === 'limite' && metodo === 'POST') falla(429, 'RATE_LIMITED', 'Demasiadas solicitudes')
+    const abiertas = esc !== 'cerrado'
+    const db = leeDb()
+    let m
+
+    if (metodo === 'GET' && ruta === '/api/public/empleos/vacantes') {
+      return { postulaciones_abiertas: abiertas, aviso_version: AVISO_VERSION, vacantes: VACANTES }
+    }
+
+    if (metodo === 'POST' && ruta === '/api/public/empleos/postulaciones') {
+      if (!abiertas) falla(503, 'POSTULACIONES_PAUSADAS', 'Postulaciones en pausa')
+      validaAlta(json)
+      const existente = db.postulaciones.find((p) => p.telefono === json.telefono)
+      const datos = {
+        nombre: json.nombre.trim(), fecha_nacimiento: json.fecha_nacimiento,
+        puesto: json.vacante_id ? VACANTES.find((v) => v.id === json.vacante_id).puesto : json.puesto_interes_otro.trim(),
+        cuerpo: json,
+      }
+      if (existente) {
+        if (existente.fecha_nacimiento !== json.fecha_nacimiento)
+          falla(409, 'POSTULACION_YA_EXISTE', 'Ya existe una postulación con este teléfono')
+        if (!existente.enviada_at) Object.assign(existente, datos)
+        guardaDb(db)
+        return { token: existente.token, postulacion: vista(existente) } // 200 en el real
+      }
+      const p = { token: nuevoToken(), telefono: json.telefono, enviada_at: null, archivos: {}, ...datos }
+      db.postulaciones.push(p)
+      guardaDb(db)
+      return { token: p.token, postulacion: vista(p) }
+    }
+
+    if (metodo === 'POST' && ruta === '/api/public/empleos/acceso') {
+      const p = json && db.postulaciones.find((x) => x.telefono === json.telefono && x.fecha_nacimiento === json.fecha_nacimiento)
+      if (!p) falla(404, 'POSTULACION_NO_ENCONTRADA', 'No encontramos la postulación')
+      return { token: p.token }
+    }
+
+    if ((m = ruta.match(/^\/api\/public\/empleos\/postulaciones\/([^/]+)(\/enviar)?$/))) {
+      const p = db.postulaciones.find((x) => x.token === decodeURIComponent(m[1]))
+      if (!p) falla(404, 'POSTULACION_NO_ENCONTRADA', 'No encontramos la postulación')
+      if (metodo === 'GET' && !m[2]) return vista(p)
+      if (metodo === 'POST' && m[2]) {
+        if (!vista(p).solicitud_completa) falla(422, 'SOLICITUD_INCOMPLETA', 'Falta la solicitud de empleo')
+        if (!p.enviada_at) p.enviada_at = new Date().toISOString()
+        guardaDb(db)
+        return vista(p)
+      }
+    }
+    falla(404, 'NOT_FOUND', 'Ruta no encontrada')
+  }
+
+  async function subir(ruta, fd, alAvanzar) {
+    const m = ruta.match(/^\/api\/public\/empleos\/postulaciones\/([^/]+)\/documentos$/)
+    const archivo = fd.get('archivo')
+    const total = 8
+    for (let i = 1; i <= total; i++) {
+      await espera(160)
+      if (alAvanzar) alAvanzar(i / total)
+      if (escenario() === 'fallasubida' && i === 4) {
+        const k = `${fd.get('clave')}:${fd.get('parte')}`
+        if (!fallasHechas.has(k)) {
+          fallasHechas.add(k)
+          falla(0, 'SIN_CONEXION')
+        }
+      }
+    }
+    if (escenario() === 'limite') falla(429, 'RATE_LIMITED', 'Demasiadas solicitudes')
+    const db = leeDb()
+    const p = m && db.postulaciones.find((x) => x.token === decodeURIComponent(m[1]))
+    if (!p) falla(404, 'POSTULACION_NO_ENCONTRADA', 'No encontramos la postulación')
+    const c = CATALOGO.find((x) => x.clave === fd.get('clave'))
+    const parte = Number(fd.get('parte'))
+    if (!c || !Number.isInteger(parte) || parte < 1 || parte > c.partes) invalido('clave o parte inválida')
+    if (!(archivo instanceof Blob)) invalido('archivo requerido')
+    if (archivo.size > MAX_BYTES) falla(413, 'ARCHIVO_MUY_GRANDE', 'El archivo pesa más de 10 MB')
+    const tipo = await tipoPorContenido(archivo)
+    if (!tipo) falla(415, 'TIPO_NO_PERMITIDO', 'Sólo JPEG, PNG, WebP o PDF')
+    const subidos = Object.keys(p.archivos).length
+    if (subidos >= 30) falla(422, 'DEMASIADOS_ARCHIVOS', 'Tope de archivos alcanzado')
+    p.archivos[`${c.clave}:${parte}`] = { pdf: tipo === 'application/pdf', bytes: archivo.size }
+    guardaDb(db)
+    return vista(p)
+  }
+
+  return { pedir, subir }
+}
