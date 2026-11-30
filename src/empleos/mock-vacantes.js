@@ -13,7 +13,7 @@ export const VACANTES = [
     requiere_probeta: true, icono: 'soldador', vigente_al: '2026-11-30',
   },
   {
-    id: '93b0e4c1-5d2a-4f7e-9c11-2b8d0a6f4e02', puesto: 'Ayudante General', titulo: 'Ayudante General', ciudad: 'Saltillo', planta: null,
+    id: '93b0e4c1-5d2a-4f7e-9c11-2b8d0a6f0002', puesto: 'Ayudante General', titulo: 'Ayudante General', ciudad: 'Saltillo', planta: null,
     turno: '2do_turno', horario: '15:00 a 23:00, de lunes a sábado',
     sueldo_semanal_neto: 2640.5, sueldo_desde: false, bono_transporte: 250, bono_transporte_condicion: null,
     bono_asistencia: null, bono_asistencia_condicion: null, bonos_periodo: 'semana',
@@ -22,7 +22,7 @@ export const VACANTES = [
   },
   {
     // Adenda 2: vacante sólo del sitio, sueldo «desde», sin turno ni bono de asistencia.
-    id: 'a06e87d2-7c3b-4e19-8a54-d1f0b2c9e803', puesto: 'Pailero', titulo: 'Pailero', ciudad: 'Saltillo', planta: 'Tupy',
+    id: 'a06e87d2-7c3b-4e19-8a54-d1f0b2c90003', puesto: 'Pailero', titulo: 'Pailero', ciudad: 'Saltillo', planta: 'Tupy',
     turno: null, horario: 'Lunes a viernes, de 7:00 a 19:00. Con disponibilidad para trabajar también el domingo en el mismo horario.',
     sueldo_semanal_neto: 5400, sueldo_desde: true, bono_transporte: 300, bono_transporte_condicion: 'Si no faltas en la semana',
     bono_asistencia: null, bono_asistencia_condicion: null, bonos_periodo: 'semana',
