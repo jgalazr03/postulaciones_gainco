@@ -16,7 +16,7 @@ import { iconoDePuesto } from './iconos/index.js'
 import { ISOTIPO, UI, DIBUJOS } from './ui-iconos.js'
 import {
   esc, fechaLarga, pesos, PERIODO, EN_PERIODO, limpiaTelefono, telefonoBonito,
-  fechaValida, fechaIso, edadAproximada, MESES,
+  fechaValida, fechaIso, edadAproximada, MESES, turnoTexto,
 } from './formato.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
@@ -234,8 +234,8 @@ const AYUDA_DOC = [
 ]
 
 function ayudaDoc(doc) {
-  if (doc.obligatorio && doc.partes_requeridas === 2) return 'Tiene dos lados: toma una foto de cada uno. Si la tienes en PDF, súbela completa en el primero.'
-  if (doc.partes_requeridas === 2) return 'Por los dos lados.'
+  if (doc.obligatorio && esDeDosLados(doc)) return 'Tiene dos lados: toma una foto de cada uno. Si la tienes en PDF, súbela completa en el primero.'
+  if (esDeDosLados(doc)) return 'Por los dos lados, o un PDF con los dos.'
   for (const [re, t] of AYUDA_DOC) if (re.test(doc.etiqueta) || re.test(doc.clave)) return t
   return 'Foto o PDF'
 }
@@ -244,16 +244,20 @@ const solicitud = () => (S.post ? S.post.documentos.find((x) => x.obligatorio) :
 const faltan = () => (S.post ? S.post.documentos.filter((x) => !x.completo).length : 0)
 const subiendoAlgo = () => Object.values(S.subidas).some((s) => s.estado !== 'error')
 
+// El servidor manda: con un PDF en la parte 1, `partes_requeridas` baja a 1 y la parte 2
+// ya no se pide. Se pinta sólo hasta `partes_requeridas`.
 function partesVisibles(doc) {
-  const p1 = doc.partes.find((p) => p.parte === 1)
-  if (doc.partes_requeridas === 2 && p1 && p1.subido && p1.es_pdf && doc.completo) return doc.partes.filter((p) => p.parte === 1)
-  return doc.partes
+  const req = Math.max(1, Number(doc.partes_requeridas) || 1)
+  const partes = doc.partes.filter((p) => p.parte <= req)
+  return partes.length ? partes : doc.partes.slice(0, 1)
 }
 
+// Documento que el catálogo pide por dos lados (aunque ahora baste un PDF).
+const esDeDosLados = (doc) => doc.partes_requeridas === 2 || doc.partes.length === 2
+
 function nombreParte(doc, parte) {
-  if (doc.partes_requeridas < 2) return null
-  const p1 = doc.partes.find((p) => p.parte === 1)
-  if (parte.parte === 1 && p1 && p1.es_pdf && doc.completo) return 'Documento completo (PDF)'
+  if (!esDeDosLados(doc)) return null
+  if (parte.subido && parte.es_pdf && doc.partes_requeridas < 2) return 'Documento completo (PDF)'
   return parte.parte === 1 ? 'Lado de enfrente' : 'Lado de atrás'
 }
 
@@ -292,7 +296,7 @@ function filaParte(doc, parte, grande) {
 
 function tarjetaDoc(doc, destacado) {
   const partes = partesVisibles(doc)
-  const doble = doc.partes_requeridas === 2
+  const doble = esDeDosLados(doc)
   const clase = `doc ${destacado ? 'destacado' : ''} ${doc.completo && !destacado ? 'listo' : ''}`
   if (!doble && !destacado) return `<div class="${clase}">${filaParte(doc, partes[0], false)}</div>`
   return `<div class="${clase}">
@@ -349,7 +353,7 @@ const V = {
     const tarjetas = S.vacantes
       .map(
         (v) => `<button type="button" class="tarjeta" data-a="ver" data-id="${esc(v.id)}"><md-ripple></md-ripple>${icono(v)}
-        <span class="cuerpo"><span class="puesto">${esc(nombreVacante(v))}</span><span class="lugar">${esc(lugar(v, v.turno))}</span>
+        <span class="cuerpo"><span class="puesto">${esc(nombreVacante(v))}</span><span class="lugar">${esc(lugar(v, turnoTexto(v.turno)))}</span>
         ${v.sueldo_semanal_neto != null ? `<span class="pago">${pesos(v.sueldo_semanal_neto)} libres a la semana</span>` : ''}</span>
         <span class="flecha">${UI.siguiente}</span></button>`,
       )
@@ -376,7 +380,7 @@ const V = {
     if (v.bono_asistencia != null) {
       filas.push(['Bono de asistencia', `${pesos(v.bono_asistencia)} ${PERIODO[per]}${v.bono_asistencia_condicion ? `<small>${esc(v.bono_asistencia_condicion)}</small>` : ''}`])
     }
-    if (v.turno) filas.push(['Turno', esc(v.turno)])
+    if (v.turno) filas.push(['Turno', esc(turnoTexto(v.turno))])
     if (v.horario) filas.push(['Horario', esc(v.horario)])
     const vigente = fechaLarga(v.vigente_al)
     const linea =
@@ -479,7 +483,7 @@ const V = {
       html: `${barra()}<main class="contenido centro">
         <span class="palomota">${UI.ok}</span>
         <h1 tabindex="-1">Listo${nombre ? `, ${esc(nombre)}` : ''}. Recibimos tus datos.</h1>
-        <p class="sub">${tel.length === 10 ? `Recursos Humanos te va a llamar al <b>${esc(telefonoBonito(tel))}</b>.` : 'Recursos Humanos te va a llamar.'}</p>
+        <p class="sub">${tel.length === 10 ? `Recursos Humanos te va a llamar al <b class="nowrap">${esc(telefonoBonito(tel))}</b>.` : 'Recursos Humanos te va a llamar.'}</p>
         ${n ? `<p class="nota">Te faltan <b>${n} ${n === 1 ? 'documento' : 'documentos'}</b>. Puedes subirlos cuando los tengas: entra a esta misma página y toca «Ya me postulé».</p>` : `<p class="nota">Ya tenemos todos tus documentos.</p>`}
         <div class="izq"><h2>Lo que sigue</h2>${proceso(true, v && v.requiere_probeta)}</div>
       </main><div class="pie">${n ? `<md-filled-button data-a="mios">Subir documentos ahora</md-filled-button>` : ''}<md-text-button data-a="inicio">Ver más vacantes</md-text-button></div>`,
@@ -545,7 +549,10 @@ function normaliza() {
     else if (S.vacId && !vacante()) S.v = 'inicio'
     else if (S.paso >= P_DOCUMENTOS && (!S.token || !S.post)) S.paso = Math.min(S.paso, P_EXPERIENCIA)
   }
-  if ((S.v === 'inicio' || S.v === 'detalle' || S.v === 'paso') && !S.abiertas) S.v = 'pausa'
+  // La pausa sólo apaga el ALTA (el servidor sigue aceptando documentos y envío): quien ya
+  // tiene su borrador en documentos o en revisar puede terminar.
+  const yaEmpezo = S.v === 'paso' && S.paso >= P_DOCUMENTOS && S.token && S.post
+  if ((S.v === 'inicio' || S.v === 'detalle' || S.v === 'paso') && !S.abiertas && !yaEmpezo) S.v = 'pausa'
 }
 
 function pinta(cambioDeVista) {
@@ -564,10 +571,30 @@ function pinta(cambioDeVista) {
     if (h1 && S.v !== 'cargando') h1.focus({ preventScroll: true })
   }
   if (S.err) {
-    const e = document.getElementById('error')
-    if (e) e.scrollIntoView({ block: 'center' })
+    // Después de que los campos M3 terminen de medirse, o el aviso queda bajo el pie fijo.
+    setTimeout(muestraError, 80)
   }
   if (S.v === 'mios' && !S.post && !S.cargandoPost && !S.errPost) cargaPostulacion()
+}
+
+// Lleva el aviso de error a la vista, completo y por encima del pie fijo.
+function muestraError() {
+  const e = document.getElementById('error')
+  if (!e) return
+  const r = e.getBoundingClientRect()
+  const pie = app.querySelector('.pie')
+  const arriba = 96
+  const abajo = window.innerHeight - (pie ? pie.getBoundingClientRect().height : 0) - 16
+  if (r.bottom > abajo) window.scrollTo(0, window.scrollY + Math.min(r.bottom - abajo, r.top - arriba))
+  else if (r.top < arriba) window.scrollTo(0, window.scrollY + r.top - arriba)
+}
+
+// Un aviso de la pantalla de documentos ya no aplica en cuanto se toca un documento.
+function quitaError() {
+  if (!S.err) return
+  S.err = null
+  const e = document.getElementById('error')
+  if (e) e.remove()
 }
 
 // Repinta sólo la lista de documentos y el pie (subidas): no mueve el scroll ni el foco.
@@ -609,7 +636,7 @@ function mensajeError(e, contexto) {
   if (e.code === 'SOLICITUD_INCOMPLETA') return { texto: 'Falta tu solicitud de empleo llena. Sube los dos lados o un PDF para poder enviar.' }
   if (e.code === 'POSTULACION_NO_ENCONTRADA' || (e.status === 404 && contexto === 'acceso'))
     return { texto: 'No encontramos una postulación con esos datos. Revisa tu teléfono y tu fecha de nacimiento.' }
-  if (e.status === 404 && contexto === 'alta') return { texto: 'Esa vacante ya no está disponible. Regresa al inicio para ver las vacantes de hoy.', accion: { etiqueta: 'Ver vacantes', a: 'inicio' } }
+  if (contexto === 'alta' && (e.status === 404 || (e.status === 400 && e.field === 'vacante_id'))) return { texto: 'Esa vacante ya no está disponible. Regresa al inicio para ver las vacantes de hoy.', accion: { etiqueta: 'Ver vacantes', a: 'inicio' } }
   if (e.status === 400 || e.status === 422) return { texto: 'Revisa tus datos: algo no quedó bien escrito. Si sigue fallando, intenta más tarde.' }
   return { texto: 'Algo falló de nuestro lado. Intenta de nuevo en un momento.' }
 }
@@ -619,11 +646,11 @@ function mensajeSubida(e) {
   if (e && (e.code === 'NO_SE_LEE' || e.code === 'TIPO')) return 'No pudimos leer este archivo. Toma una foto nueva o elige un PDF.'
   if (!e || e.status === undefined) return 'No se pudo subir. Intenta de nuevo.'
   if (e.status === 0) return 'Se cortó la conexión. Toca «Reintentar».'
-  if (e.status === 413) return 'Este archivo pesa más de 10 MB. Toma una foto nueva o elige otro archivo.'
+  if (e.status === 413 || e.code === 'FILE_UPLOAD_ERROR') return 'Este archivo pesa más de 10 MB o no se pudo recibir. Toma una foto nueva o elige otro archivo.'
+  if (e.code === 'BUSINESS_RULE_VIOLATION') return 'Llegaste al máximo de 40 archivos para tu postulación. Si necesitas cambiar algo, llámanos o escríbenos.'
   if (e.status === 415 || e.status === 400) return 'Este archivo no se puede usar. Sube una foto o un PDF.'
   if (e.status === 429) return 'Muchos intentos seguidos. Espera unos minutos y toca «Reintentar».'
   if (e.status === 404) return 'Tu postulación no se encontró. Entra de nuevo en «Ya me postulé».'
-  if (e.status === 422) return 'Ya subiste el máximo de archivos. Si necesitas cambiar algo, llámanos.'
   return 'No se pudo subir. Toca «Reintentar».'
 }
 
@@ -757,7 +784,7 @@ async function cargaPostulacion() {
     S.cargandoPost = false
   } catch (e) {
     S.cargandoPost = false
-    if (e.status === 404) {
+    if (e.status === 404 || e.status === 400) {
       tokenGuardado.borrar()
       S.token = null
       reemplaza('regreso')
@@ -802,6 +829,7 @@ async function entrar() {
 
 async function subir(clave, parte, file) {
   const k = `${clave}:${parte}`
+  quitaError()
   S.subidas[k] = { estado: 'preparando', pct: 0 }
   repintaDocs()
   try {
@@ -1041,15 +1069,11 @@ export async function arranca() {
     pinta(true)
     return
   }
-  if (!S.abiertas) {
-    S.v = 'pausa'
-    history.replaceState(estadoActual(), '')
-    pinta(true)
-    return
-  }
-  S.v = 'inicio'
+  S.v = S.abiertas ? 'inicio' : 'pausa'
   history.replaceState(estadoActual(), '')
-  if (reanuda()) {
+  const b = borrador.leer()
+  const puedeReanudar = S.abiertas || (b && b.v === 'paso' && Number(b.paso) >= P_DOCUMENTOS && S.token)
+  if (puedeReanudar && reanuda()) {
     if (S.paso >= P_DOCUMENTOS) {
       try {
         S.post = await api.postulacion(S.token)

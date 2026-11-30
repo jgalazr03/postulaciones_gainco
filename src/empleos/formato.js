@@ -40,7 +40,8 @@ export function limpiaTelefono(valor) {
 export function telefonoBonito(d) {
   const t = limpiaTelefono(d)
   if (t.length !== 10) return t
-  return `${t.slice(0, 2)} ${t.slice(2, 6)} ${t.slice(6)}`
+  // Espacios que no parten: el número nunca se corta en dos renglones.
+  return `${t.slice(0, 2)}\u00a0${t.slice(2, 6)}\u00a0${t.slice(6)}`
 }
 
 /** Fecha válida del calendario (rechaza 31 de febrero). Sólo aritmética, sin zona horaria. */
@@ -65,4 +66,11 @@ export function edadAproximada(dia, mes, anio) {
   const m = hoy.getMonth() + 1
   if (m < Number(mes) || (m === Number(mes) && hoy.getDate() < Number(dia))) e--
   return e
+}
+
+// El servidor manda el valor del CHECK de `vacantes.turno`; aquí se vuelve texto.
+const TURNOS = { '1er_turno': '1er turno', '2do_turno': '2do turno', '3er_turno': '3er turno', rolado: 'Rolado', mixto: 'Mixto' }
+export function turnoTexto(t) {
+  if (!t) return ''
+  return TURNOS[t] || String(t).replace(/_/g, ' ')
 }

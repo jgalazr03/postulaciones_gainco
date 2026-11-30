@@ -19,3 +19,6 @@ dist
 # --- Claude Code (local-only por máquina) ---
 .claude/settings.local.json
 .claude/.session*
+
+# Íconos de puesto del sitio de empleos: un PNG ahí es código, no una captura
+!src/empleos/iconos/*.png

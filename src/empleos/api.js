@@ -6,10 +6,11 @@ const BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 const MOCK = import.meta.env.VITE_EMPLEOS_MOCK === '1'
 
 export class ErrorApi extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, field) {
     super(message || code || `HTTP ${status}`)
     this.status = status
     this.code = code || null
+    this.field = field || null
   }
   get sinConexion() {
     return this.status === 0
@@ -32,7 +33,8 @@ async function obtenerTransporte() {
 function interpreta(status, cuerpo) {
   if (status >= 200 && status < 300 && cuerpo && cuerpo.ok !== false) return cuerpo.data
   const e = (cuerpo && cuerpo.error) || {}
-  throw new ErrorApi(status, e.code, e.message)
+  const campo = e.field || (e.details && e.details.field) || (Array.isArray(e.details) && e.details[0] && (e.details[0].field || e.details[0].path)) || null
+  throw new ErrorApi(status, e.code, e.message, Array.isArray(campo) ? campo.join('.') : campo)
 }
 
 async function pedirReal(metodo, ruta, json) {

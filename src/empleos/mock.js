@@ -3,6 +3,10 @@
 // desconocidas en el cuerpo, valida enums y aplica los mismos errores. Guarda en localStorage
 // para poder probar «cierro y vuelvo».
 //
+// Alineado con el servidor real (AVANCE-servidor.md §Desviaciones): el token ROTA en cada
+// acceso y en cada retoma; la pausa sólo apaga el alta; `partes_requeridas` baja a 1 con un
+// PDF en la parte 1; errores de subida 400 (FILE_UPLOAD_ERROR, BUSINESS_RULE_VIOLATION).
+//
 // Escenarios por query string (sólo aquí): ?mock=cerrado (postulaciones_abiertas=false),
 // ?mock=caido (el servidor no responde), ?mock=limite (429 en los POST),
 // ?mock=fallasubida (la primera subida de cada parte se cae por red).
@@ -14,11 +18,12 @@ const CIUDADES = ['Monterrey', 'Saltillo', 'Monclova']
 const TIEMPOS = ['menos_1', '1_3', '3_mas']
 const ANIOS = ['sin_experiencia', 'menos_1', '1_3', '3_mas']
 const MAX_BYTES = 10 * 1024 * 1024
+const TOPE_SUBIDAS = 40
 
 const VACANTES = [
   {
     id: '6f1c2a10-0000-4000-8000-000000000001', puesto: 'Soldador', titulo: 'Soldador', ciudad: 'Monterrey', planta: 'NEMAK',
-    turno: 'Rolado', horario: 'Turnos de 8 horas, de lunes a sábado',
+    turno: 'rolado', horario: 'Turnos de 8 horas, de lunes a sábado',
     sueldo_semanal_neto: 4080, bono_transporte: 300, bono_transporte_condicion: 'Si no faltas en la semana',
     bono_asistencia: 400, bono_asistencia_condicion: 'Si llegas puntual toda la semana', bonos_periodo: 'semana',
     requisitos: ['1 año o más soldando con microalambre (MIG)', 'Saber leer un plano sencillo', 'Poder rolar turnos'],
@@ -26,7 +31,7 @@ const VACANTES = [
   },
   {
     id: '6f1c2a10-0000-4000-8000-000000000002', puesto: 'Ayudante General', titulo: 'Ayudante General', ciudad: 'Saltillo', planta: null,
-    turno: '2do turno', horario: '15:00 a 23:00, de lunes a sábado',
+    turno: '2do_turno', horario: '15:00 a 23:00, de lunes a sábado',
     sueldo_semanal_neto: 2640.5, bono_transporte: 250, bono_transporte_condicion: null,
     bono_asistencia: null, bono_asistencia_condicion: null, bonos_periodo: 'semana',
     requisitos: ['No se necesita experiencia', 'Ganas de aprender y de trabajar en equipo'],
@@ -62,10 +67,10 @@ function guardaDb(db) {
   }
 }
 
-const falla = (status, code, message) => {
-  throw new ErrorApi(status, code, message)
+const falla = (status, code, message, field) => {
+  throw new ErrorApi(status, code, message, field)
 }
-const invalido = (message) => falla(400, 'VALIDATION_ERROR', message)
+const invalido = (message, field) => falla(400, 'VALIDATION_ERROR', message, field)
 
 function hoyMexico() {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -92,9 +97,10 @@ function vista(p) {
       const a = p.archivos[`${c.clave}:${n}`]
       partes.push({ parte: n, subido: !!a, es_pdf: !!(a && a.pdf) })
     }
-    let completo = partes.every((x) => x.subido)
-    if (c.clave === 'SOLICITUD_ELABORADA' && partes[0].subido && partes[0].es_pdf) completo = true
-    return { clave: c.clave, etiqueta: c.etiqueta, obligatorio: c.obligatorio, partes_requeridas: c.partes, completo, partes }
+    const conPdf = partes.some((x) => x.subido && x.es_pdf)
+    const completo = partes.every((x) => x.subido) || (c.partes === 2 && conPdf)
+    const requeridas = c.partes === 2 && partes[0].subido && partes[0].es_pdf ? 1 : c.partes
+    return { clave: c.clave, etiqueta: c.etiqueta, obligatorio: c.obligatorio, partes_requeridas: requeridas, completo, partes }
   })
   return {
     nombre_pila: p.nombre.trim().split(/\s+/)[0],
@@ -112,9 +118,8 @@ function validaAlta(b) {
   if (!b || typeof b !== 'object') invalido('Cuerpo inválido')
   const sobra = Object.keys(b).filter((k) => !PERMITIDAS.includes(k))
   if (sobra.length) invalido(`Campos no permitidos: ${sobra.join(', ')}`)
-  if (b.website) invalido('Solicitud inválida')
   if (b.vacante_id !== undefined) {
-    if (!VACANTES.some((v) => v.id === b.vacante_id)) falla(404, 'VACANTE_NO_ENCONTRADA', 'La vacante ya no está disponible')
+    if (!VACANTES.some((v) => v.id === b.vacante_id)) invalido('Esa vacante ya no está disponible', 'vacante_id')
   } else {
     if (typeof b.puesto_interes_otro !== 'string' || !b.puesto_interes_otro.trim()) invalido('puesto_interes_otro requerido')
     if (!CIUDADES.includes(b.ciudad_interes)) invalido('ciudad_interes inválida')
@@ -166,6 +171,7 @@ export function crearMock() {
 
     if (metodo === 'POST' && ruta === '/api/public/empleos/postulaciones') {
       if (!abiertas) falla(503, 'POSTULACIONES_PAUSADAS', 'Postulaciones en pausa')
+      if (json && json.website) return { token: nuevoToken(), postulacion: vista({ nombre: json.nombre || 'x', puesto: '', archivos: {} }) }
       validaAlta(json)
       const existente = db.postulaciones.find((p) => p.telefono === json.telefono)
       const datos = {
@@ -177,6 +183,7 @@ export function crearMock() {
         if (existente.fecha_nacimiento !== json.fecha_nacimiento)
           falla(409, 'POSTULACION_YA_EXISTE', 'Ya existe una postulación con este teléfono')
         if (!existente.enviada_at) Object.assign(existente, datos)
+        existente.token = nuevoToken() // rota: el anterior deja de servir
         guardaDb(db)
         return { token: existente.token, postulacion: vista(existente) } // 200 en el real
       }
@@ -189,6 +196,8 @@ export function crearMock() {
     if (metodo === 'POST' && ruta === '/api/public/empleos/acceso') {
       const p = json && db.postulaciones.find((x) => x.telefono === json.telefono && x.fecha_nacimiento === json.fecha_nacimiento)
       if (!p) falla(404, 'POSTULACION_NO_ENCONTRADA', 'No encontramos la postulación')
+      p.token = nuevoToken() // rota: el anterior deja de servir
+      guardaDb(db)
       return { token: p.token }
     }
 
@@ -229,11 +238,11 @@ export function crearMock() {
     const parte = Number(fd.get('parte'))
     if (!c || !Number.isInteger(parte) || parte < 1 || parte > c.partes) invalido('clave o parte inválida')
     if (!(archivo instanceof Blob)) invalido('archivo requerido')
-    if (archivo.size > MAX_BYTES) falla(413, 'ARCHIVO_MUY_GRANDE', 'El archivo pesa más de 10 MB')
+    if (archivo.size > MAX_BYTES) falla(400, 'FILE_UPLOAD_ERROR', 'El archivo pesa más de 10 MB')
     const tipo = await tipoPorContenido(archivo)
-    if (!tipo) falla(415, 'TIPO_NO_PERMITIDO', 'Sólo JPEG, PNG, WebP o PDF')
-    const subidos = Object.keys(p.archivos).length
-    if (subidos >= 30) falla(422, 'DEMASIADOS_ARCHIVOS', 'Tope de archivos alcanzado')
+    if (!tipo) invalido('Sólo JPEG, PNG, WebP o PDF')
+    if ((p.subidas || 0) >= TOPE_SUBIDAS) falla(400, 'BUSINESS_RULE_VIOLATION', 'Tope de archivos alcanzado')
+    p.subidas = (p.subidas || 0) + 1
     p.archivos[`${c.clave}:${parte}`] = { pdf: tipo === 'application/pdf', bytes: archivo.size }
     guardaDb(db)
     return vista(p)

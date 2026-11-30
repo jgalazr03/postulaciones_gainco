@@ -6,7 +6,7 @@ Sitio público de GAINCO. **Vanilla JavaScript + Vite + Tailwind CSS v4** (sin f
 
 | Página | URL | Para quién | Estado |
 |---|---|---|---|
-| `index.html` | `empleos.gainco.mx` | Candidato externo | ⏸️ **En pausa** (`POSTULACIONES_PAUSADAS`) |
+| `index.html` | `empleos.gainco.mx` | Candidato externo | Reescrita 2026-11-30 (sitio de empleos, M3); abre/cierra con `PUBLIC_EMPLEOS_ENABLED` del servidor |
 | `apoyo-escolar.html` | `empleos.gainco.mx/apoyo-escolar` | **Trabajador ya contratado** | ✅ Activa |
 
 > ⚠️ **El nombre que ve el trabajador es «Apoyo para estudios»**, no «apoyo de útiles escolares» (backend mig. 180): con dinero de por medio, amarrarlo a «útiles» prometía menos de lo que el apoyo es. En el código, los archivos, la ruta `/apoyo-escolar` y la clave `escolar_2026_2027` **siguen llamándose así a propósito** — son identidad, no etiqueta, y renombrarlos rompería enlaces ya emitidos. Si encuentras «útiles escolares» en un texto VISIBLE, es un resto: quítalo. Este documento sigue diciendo «apoyo escolar» para referirse al módulo.
@@ -32,15 +32,16 @@ No hay tests ni linter configurado. No hay TypeScript.
 
 - **Vanilla JS (ES2020)** — sin React, sin router, sin state manager. Intencional.
 - **Vite 7** como bundler, en modo **multi-página** (`build.rollupOptions.input` en `vite.config.js`). Cada HTML de la raíz es una entrada; agregar una página nueva = agregar su entrada ahí, o Vite no la compila.
-- **Tailwind CSS v4** vía `@tailwindcss/vite` — sólo lo usa `index.html`.
-- **`@fontsource-variable/roboto-flex`** — tipografía de Android, self-hosted; sólo la usa `apoyo-escolar.html`.
+- **Tailwind CSS v4** vía `@tailwindcss/vite` — desde la reescritura de 2026-11-30 ninguna página lo importa (el plugin queda en `vite.config.js` sin efecto).
+- **`@material/web` 2.5.0** — sólo `index.html` (decisión del dueño para el sitio de empleos; ver «Dos sistemas de diseño»).
+- **`@fontsource-variable/roboto-flex`** — tipografía de Android, self-hosted; la usan las dos páginas.
 - **`serve`** para servir el build en runtime (Railway).
 
 ## Dos sistemas de diseño
 
 Cada página tiene el suyo y **no deben unificarse**:
 
-- **`src/style.css`** (postulación) — tokens propios, tipografía Outfit. Los comentarios dicen «Material M3 surfaces» pero los valores están elegidos a mano: es un parecido a M3, no el sistema.
+- **`src/empleos/empleos.css`** (postulación) — M3 con los componentes oficiales de `@material/web` (botones, campos, select, radio, checkbox, progreso, ripple; sólo se importan los que se usan, en `src/main.js`). Mismo esquema generado de `#004979` que apoyo escolar; títulos en Outfit. Lo que la librería no trae (tarjeta de vacante, barra superior, hoja inferior, pasos) se arma con los mismos tokens `--md-sys-color-*`. El aviso de abajo («No importar `@material/web`») sigue valiendo para **apoyo escolar**; en empleos el dueño eligió la librería (2026-11-30) y el riesgo del destello sin estilo no aplica porque toda la pantalla la pinta el JS después de registrar los elementos.
 - **`src/apoyo-escolar.css`** (apoyo escolar) — **M3 de verdad**. El esquema completo lo generó el algoritmo oficial de Google (`@material/material-color-utilities`, `SchemeTonalSpot`, semilla `#004979` = azul GAINCO), que es el mismo cálculo que corre Android para Material You. Ningún color está elegido a ojo. Tipografía Roboto Flex.
 
 El motivo de la fidelidad no es estético: quien llena el apoyo escolar es un trabajador de planta con poco manejo de tecnología y un Android en la mano, y los componentes que ya toca a diario no le exigen aprender nada nuevo.
@@ -62,7 +63,8 @@ console.log(hexFromArgb(M.primary.getArgb(s)));
 ```bash
 # .env (no commitear; ya está en .gitignore)
 VITE_API_BASE=https://<backend-host>             # ej. https://api.gainco.mx
-VITE_CONTACT_WHATSAPP=+52 81 XXXX XXXX            # número fallback que ve el candidato si no hay respuesta en 3 días
+VITE_CONTACT_WHATSAPP=+52 81 XXXX XXXX            # WhatsApp de la vista de pausa / servidor caído
+VITE_EMPLEOS_MOCK=                                # sólo desarrollo: 1 = servidor simulado (nunca en Railway)
 ```
 
 `.env.example` está commiteado con valores de referencia. Si `VITE_CONTACT_WHATSAPP` está vacío, la card de fallback no se renderiza.
@@ -87,11 +89,14 @@ El sitio no usa `pushState` ni hash routing, así que el modo SPA nunca hizo fal
 
 ## Estructura del código
 
-**Postulación** (en pausa):
-- `index.html` — markup completo del formulario
-- `src/main.js` — orquestador: catálogos, listeners, envío, confirmación, UTMs
-- `src/validation.js` — `validateForm(data)` puro → `{ valid, errors }`
-- `src/style.css` — estilos + Tailwind v4
+**Postulación / sitio de empleos** (prototipo aprobado y contrato: `Suite/.agent-workspace/empleos-publico/`):
+- `index.html` — cascarón (pantalla de arranque, `<input type=file>` único sin `capture`, región `aria-live`)
+- `src/main.js` — importa los componentes de `@material/web` y arranca
+- `src/empleos/app.js` — estado, vistas y navegación: cada pantalla y cada paso es una entrada del historial (misma URL), así el gesto atrás de Android retrocede un paso. `pinta()` decide qué se ve
+- `src/empleos/api.js` — cliente de `/api/public/empleos/*`; `mock.js` es el servidor simulado (`VITE_EMPLEOS_MOCK=1`, fuera del build de producción; escenarios `?mock=cerrado|caido|limite|fallasubida`)
+- `src/empleos/archivos.js` — fotos a JPEG (lado mayor 2000 px, 0.8), PDF tal cual, tope 10 MB
+- `src/empleos/iconos/` — un archivo por clave de puesto (`soldador.svg`…); se reemplazan por archivo (SVG o PNG) sin tocar código
+- Token y borrador en `localStorage` (`gainco_empleos_*`); el servidor ROTA el token en cada acceso/retoma: siempre se guarda el último
 
 **Apoyo escolar**:
 - `apoyo-escolar.html` — markup de todas las vistas + `<template>` para los bloques repetibles (hijo, tarjeta de documentos, renglón de subida)
@@ -138,10 +143,11 @@ Reglas al tocar esta página: **nada de `inset:`** (Chrome 87), `:has()`, `oklch
 
 Todos son **públicos** (sin JWT) y llevan rate limit por IP en el backend.
 
-**Postulación** (`index.html`):
-- `GET /api/public/vacantes` — vacantes activas
-- `GET /api/public/catalogo/clientes` · `/ciudades` · `/categorias`
-- `POST /api/public/postulaciones` — submit del formulario
+**Sitio de empleos** (`index.html`, módulo `empleos` del backend, mig. 252):
+- `GET /api/public/empleos/vacantes` — `postulaciones_abiertas`, `aviso_version`, vacantes publicadas
+- `POST /api/public/empleos/postulaciones` — crea/retoma el borrador (al terminar el paso de experiencia)
+- `POST /api/public/empleos/acceso` — teléfono + fecha de nacimiento → token
+- `GET /api/public/empleos/postulaciones/:token` · `POST …/:token/documentos` · `POST …/:token/enviar`
 
 **Apoyo escolar** (`apoyo-escolar.html`, módulo `apoyos` del backend, mig. 177):
 - `GET /api/public/apoyos/catalogo` — plantas y ciudades

@@ -329,6 +329,16 @@ a {
   outline-offset: 2px;
 }
 
+/* El título recibe el foco al cambiar de pantalla (para lectores de pantalla); no se marca. */
+[tabindex='-1']:focus,
+[tabindex='-1']:focus-visible {
+  outline: none;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
 md-filled-button svg,
 md-filled-tonal-button svg,
 md-text-button svg {
@@ -666,24 +676,21 @@ md-outlined-select {
 .casilla {
   display: flex;
   gap: 4px;
-  align-items: flex-start;
+  align-items: center;
   font-size: 17px;
   cursor: pointer;
 }
 
 .casilla md-checkbox {
   flex: none;
-  margin: -12px 0 -12px -12px;
-}
-
-.casilla span {
-  padding-top: 1px;
+  margin-left: 10px; /* el halo de 48 px queda dentro de la caja */
+  margin-right: 6px;
 }
 
 .aviso-caja {
   background: var(--md-sys-color-surface-container-low);
   border-radius: 16px;
-  padding: 14px 16px 6px;
+  padding: 10px 16px 6px 8px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -691,7 +698,7 @@ md-outlined-select {
 
 .aviso-caja md-text-button {
   align-self: flex-start;
-  margin-left: -12px;
+  margin-left: 0;
 }
 
 .empresa {
@@ -738,6 +745,8 @@ md-outlined-select {
 
 /* ---------- Mensajes ---------- */
 .error {
+  scroll-margin-top: 96px;
+  scroll-margin-bottom: 104px; /* que el pie fijo no tape el botón del aviso */
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1044,4 +1053,12 @@ md-filled-button.whatsapp {
   md-linear-progress[indeterminate] {
     display: none;
   }
+}
+
+/* «Tomar foto del lado de enfrente» tiene que caber completo en 320 px de ancho. */
+.parte md-filled-button.ancho {
+  --md-filled-button-label-text-size: 17px;
+  --md-filled-button-with-leading-icon-leading-space: 14px;
+  --md-filled-button-with-leading-icon-trailing-space: 14px;
+  --md-filled-button-icon-size: 20px;
 }
