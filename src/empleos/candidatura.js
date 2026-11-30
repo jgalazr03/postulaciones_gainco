@@ -28,16 +28,19 @@ export const TEXTOS_CANDIDATURA = {
   sub: 'Tómales foto con tu teléfono. Que se lean bien.',
   cierre: 'Listo. Recursos Humanos va a revisar tus documentos.',
   completo: 'Ya recibimos todos tus documentos.',
-  caduca: (f) => `Este enlace sirve hasta el ${f}.`,
-  recarga: 'Si cierras esta página, vuelve a tocar el enlace que te mandamos por WhatsApp.',
+  // Plazo: sólo mientras falte algo por subir o repetir (dueño, 2026-11-30).
+  caduca: (f) => `Puedes subir tus documentos hasta el ${f}. Si necesitas más tiempo, pídele a Recursos Humanos que te mande el mensaje otra vez.`,
+  recarga: 'Si cierras esta página, vuelve a entrar desde el mensaje de WhatsApp que te mandamos.',
   // PENDIENTE DE APROBACIÓN DEL DUEÑO (contrato §5: «una línea propia»).
   privacidad: 'Usamos tus documentos sólo para tu contratación en GAINCO. Para verlos, corregirlos o borrarlos escribe a info@gainco.mx.',
-  vencidoTitulo: 'Este enlace ya no sirve.',
-  vencidoSub: 'Pide uno nuevo a Recursos Humanos.',
+  // El servidor contesta igual si el enlace caducó, se anuló o los documentos ya se completaron:
+  // el texto sirve para los tres casos.
+  vencidoTitulo: 'Esta página ya no está disponible',
+  vencidoSub: 'Si ya mandaste todos tus documentos, no tienes que hacer nada. Si te faltaba alguno, pídele a Recursos Humanos que te mande el mensaje otra vez.',
   sinRedTitulo: 'No pudimos abrir tus documentos',
-  sinRedSub: 'Revisa la señal de tu teléfono y vuelve a intentar. Si tienes señal y sigue sin abrir, pide un enlace nuevo a Recursos Humanos.',
+  sinRedSub: 'Revisa la señal de tu teléfono y vuelve a intentar. Si tienes señal y sigue sin abrir, pídele a Recursos Humanos que te mande el mensaje otra vez.',
   perdidaTitulo: 'Se cerró la página al abrir la cámara',
-  perdidaSub: 'Vuelve a tocar el enlace que te mandamos por WhatsApp. Para la foto, tómala con la cámara de tu teléfono y luego elígela de la galería.',
+  perdidaSub: 'Vuelve a entrar desde el mensaje de WhatsApp que te mandamos. Para la foto, tómala con la cámara de tu teléfono y luego elígela de la galería.',
   irEmpleos: 'Ir a la página de empleos',
   yaRecibido: 'Recursos Humanos ya había recibido este documento.',
   tope: 'Ya subiste muchos archivos. Escríbenos por WhatsApp.',
@@ -98,6 +101,21 @@ function estadoParte(doc, parte) {
   return { texto: esDeDosLados(doc) ? T.estados.falta : ayudaDoc(doc), rol: 'neutro', boton: 'subir' }
 }
 
+// «14 de diciembre» si el plazo es de este año (en México); con el año si es de otro. Sin
+// `caduca_el` (o mal formada), nada. El año de hoy es sólo para el texto, no un dato de negocio.
+function fechaPlazo(iso) {
+  const larga = fechaLarga(iso)
+  if (!larga) return ''
+  const anio = String(iso).slice(0, 4)
+  let hoy = ''
+  try {
+    hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric' }).format(new Date())
+  } catch {
+    hoy = ''
+  }
+  return anio === hoy ? larga.replace(/ de \d{4}$/, '') : larga
+}
+
 function ordenados() {
   return C.data.documentos
     .map((d, i) => ({ d, i, r: RANGO[estadoDoc(d)] }))
@@ -120,14 +138,15 @@ const V = {
       : todosEnviados
         ? `<p class="nota exito" role="status">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${T.cierre}</span></p>`
         : ''
-    const caduca = fechaLarga(d.caduca_el)
+    const caduca = !todosEnviados ? fechaPlazo(d.caduca_el) : ''
     return `${barra()}<main class="contenido">
       <h1 tabindex="-1">${esc(T.titulo(d.nombre))}</h1>
       ${cierre}
       ${!todosEnviados ? `<p class="sub">${T.sub}</p>` : ''}
       ${C.aviso ? `<p class="nota" role="status">${esc(C.aviso)}</p>` : ''}
       <div class="docs" id="docs">${listaDocs()}</div>
-      <p class="ayuda">${caduca ? esc(T.caduca(caduca)) + ' ' : ''}${T.recarga}</p>
+      ${caduca ? `<p class="ayuda">${esc(T.caduca(caduca))}</p>` : ''}
+      <p class="ayuda">${T.recarga}</p>
       <p class="ayuda">${T.privacidad.replace('info@gainco.mx', '<a href="mailto:info@gainco.mx">info@gainco.mx</a>')}</p>
     </main>${CONTACTO ? `<div class="pie">${botonWhatsapp(true)}</div>` : ''}`
   },
