@@ -150,7 +150,9 @@ function rutaDe() {
   if ((S.v === 'cargando' || S.v === 'pausa') && S.slugPedido) return rutaVacante(S.slugPedido)
   return '/'
 }
-const urlDe = () => rutaDe() + location.search
+// Se conservan la consulta y el fragmento: si llega un `#d=` a una pestaña donde el sitio ya corría,
+// el `popstate` de ese salto llega antes que el `hashchange` que recarga (main.js) y no debe borrarlo.
+const urlDe = () => rutaDe() + location.search + location.hash
 
 function ir(v, extra = {}) {
   Object.assign(S, { v, err: null, ocupado: false, noDisponible: false }, extra)
