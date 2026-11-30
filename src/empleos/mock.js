@@ -19,6 +19,15 @@
 // ?mock=fallasubida (la primera subida de cada parte se cae por red),
 // ?mock=viejo (servidor de antes del arreglo: `token` en el alta da 400 por clave desconocida),
 // ?mock=error500 (el alta contesta 503 sin código de pausa).
+//
+// Documentos de una candidatura de Reclutamiento (CONTRATO-VISTA-CANDIDATURA-E3.md): el token
+// llega en la cabecera `X-Enlace-Documentos`. Escenarios por token (64 caracteres repetidos):
+//   a… mezcla de estados, lista de planta Nemak (con constancia fiscal, sin NSS)
+//   b… todo recibido          c… enlace que ya no sirve (404)
+//   d… 409: RH confirma la CURP justo cuando el candidato la vuelve a subir
+//   e… una casilla para repetir y lo demás en revisión
+//   f… otra planta: lista distinta (acta, CURP y fotografía), todo por subir
+//   0… tope de archivos (422)  ·  cualquier otro token: 404
 
 import { ErrorApi, interpreta } from './api.js'
 
@@ -193,17 +202,85 @@ async function tipoPorContenido(blob) {
   return null
 }
 
+// ---------- Candidatura de Reclutamiento ----------
+const CLAVE_CAND = 'gainco_empleos_mock_candidaturas'
+const RUTA_CAND = '/api/public/reclutamiento/documentos'
+const docCand = (clave, etiqueta, partes, estados) => ({ clave, etiqueta, partes, estados })
+const NEMAK = (e) => [
+  docCand('acta_nacimiento', 'Acta de nacimiento', 1, [e[0]]),
+  docCand('curp', 'CURP', 1, [e[1]]),
+  docCand('comprobante_domicilio', 'Comprobante de domicilio', 1, [e[2]]),
+  docCand('ine', 'INE', 2, [e[3], e[4]]),
+  docCand('constancia_fiscal', 'Constancia de situación fiscal', 1, [e[5]]),
+]
+const ESCENARIOS_CAND = {
+  a: { nombre: 'María', caduca_el: '2026-12-14', docs: NEMAK(['recibido', 'en_revision', 'falta', 'repetir', 'en_revision', 'falta']) },
+  b: { nombre: 'José', caduca_el: '2026-12-14', docs: NEMAK(['recibido', 'recibido', 'recibido', 'recibido', 'recibido', 'recibido']) },
+  d: { nombre: 'Luis', caduca_el: '2026-12-14', docs: NEMAK(['recibido', 'en_revision', 'falta', 'falta', 'falta', 'falta']), confirmaAlSubir: 'curp' },
+  e: { nombre: 'Ana', caduca_el: '2026-12-14', docs: NEMAK(['en_revision', 'en_revision', 'repetir', 'en_revision', 'en_revision', 'en_revision']) },
+  f: { nombre: 'Pedro', caduca_el: '2026-12-10', docs: [docCand('acta_nacimiento', 'Acta de nacimiento', 1, ['falta']), docCand('curp', 'CURP', 1, ['falta']), docCand('fotografia', 'Fotografía', 1, ['falta'])] },
+  0: { nombre: 'Rosa', caduca_el: '2026-12-14', docs: NEMAK(['falta', 'falta', 'falta', 'falta', 'falta', 'falta']), tope: true },
+}
+const PEOR = ['repetir', 'falta', 'en_revision', 'recibido']
+
+function candidaturas() {
+  try {
+    return JSON.parse(localStorage.getItem(CLAVE_CAND)) || {}
+  } catch {
+    return {}
+  }
+}
+
+function leeCandidatura(token) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !/^(.)\1{63}$/.test(token)) return null
+  const todas = candidaturas()
+  if (todas[token]) return todas[token]
+  const e = ESCENARIOS_CAND[token[0]]
+  if (!e) return null
+  const c = {
+    nombre: e.nombre, caduca_el: e.caduca_el, confirmaAlSubir: e.confirmaAlSubir || null, tope: !!e.tope,
+    docs: e.docs.map((d) => ({ clave: d.clave, etiqueta: d.etiqueta, partes: d.estados.map((st, i) => ({ parte: i + 1, estado: st, es_pdf: false })) })),
+  }
+  todas[token] = c
+  localStorage.setItem(CLAVE_CAND, JSON.stringify(todas))
+  return c
+}
+
+function guardaCandidatura(token, c) {
+  const todas = candidaturas()
+  todas[token] = c
+  localStorage.setItem(CLAVE_CAND, JSON.stringify(todas))
+}
+
+function vistaCandidatura(c) {
+  const documentos = c.docs.map((d) => {
+    const requeridas = d.partes.length === 2 && d.partes[0].es_pdf && d.partes[0].estado !== 'falta' ? 1 : d.partes.length
+    const partes = d.partes.map((p) => ({ parte: p.parte, subido: p.estado === 'en_revision' || p.estado === 'recibido', es_pdf: p.es_pdf, estado: p.estado }))
+    const cuentan = partes.slice(0, requeridas)
+    const estado = cuentan.map((p) => p.estado).sort((x, y) => PEOR.indexOf(x) - PEOR.indexOf(y))[0]
+    return { clave: d.clave, etiqueta: d.etiqueta, obligatorio: true, partes_requeridas: requeridas, completo: cuentan.every((p) => p.estado === 'recibido'), estado, partes }
+  })
+  return { nombre: c.nombre, caduca_el: c.caduca_el, completo: documentos.every((d) => d.completo), documentos }
+}
+
+const enlaceNoValido = () => falla(404, 'ENLACE_NO_VALIDO', 'El enlace no es válido')
+
 const nuevoToken = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) => x.toString(16).padStart(2, '0')).join('')
 
 export function crearMock() {
   const fallasHechas = new Set()
 
-  async function pedir(metodo, ruta, json) {
+  async function pedir(metodo, ruta, json, cabeceras) {
     await espera(450)
     const esc = escenario()
     if (esc === 'caido') falla(0, 'SIN_CONEXION')
     if (esc === 'limite' && metodo === 'POST') falla(429, 'RATE_LIMITED', 'Demasiadas solicitudes')
+    if (metodo === 'GET' && ruta === RUTA_CAND) {
+      const c = leeCandidatura(cabeceras && cabeceras['X-Enlace-Documentos'])
+      if (!c) enlaceNoValido()
+      return vistaCandidatura(c)
+    }
     const abiertas = esc !== 'cerrado'
     const db = leeDb()
     let m
@@ -269,7 +346,51 @@ export function crearMock() {
     falla(404, 'NOT_FOUND', 'Ruta no encontrada')
   }
 
-  async function subir(ruta, fd, alAvanzar) {
+  async function subirCandidatura(fd, alAvanzar, cabeceras) {
+    const token = cabeceras && cabeceras['X-Enlace-Documentos']
+    for (let i = 1; i <= 8; i++) {
+      await espera(160)
+      if (alAvanzar) alAvanzar(i / 8)
+      if (escenario() === 'fallasubida' && i === 4) {
+        const k = `C:${fd.get('clave')}:${fd.get('parte')}`
+        if (!fallasHechas.has(k)) {
+          fallasHechas.add(k)
+          falla(0, 'SIN_CONEXION')
+        }
+      }
+    }
+    if (escenario() === 'limite') {
+      const e = new ErrorApi(429, 'RATE_LIMITED', 'Demasiadas solicitudes')
+      e.reintentarEn = 60
+      throw e
+    }
+    const c = leeCandidatura(token)
+    if (!c) enlaceNoValido()
+    const d = c.docs.find((x) => x.clave === fd.get('clave'))
+    const parte = Number(fd.get('parte'))
+    const p = d && d.partes.find((x) => x.parte === parte)
+    if (!p) invalido('clave o parte inválida', 'clave')
+    if (c.tope) falla(422, 'TOPE_DE_ARCHIVOS', 'Tope de archivos')
+    if (c.confirmaAlSubir === d.clave) {
+      // RH confirmó esta casilla mientras el candidato tenía la página abierta.
+      d.partes.forEach((x) => (x.estado = 'recibido'))
+      c.confirmaAlSubir = null
+      guardaCandidatura(token, c)
+    }
+    if (p.estado === 'recibido') falla(409, 'DOCUMENTO_YA_RECIBIDO', 'Ya recibido')
+    const archivo = fd.get('archivo')
+    if (!(archivo instanceof Blob)) invalido('archivo requerido', 'archivo')
+    if (archivo.size > MAX_BYTES) falla(413, 'ARCHIVO_MUY_GRANDE', 'El archivo pesa más de 10 MB')
+    const tipo = await tipoPorContenido(archivo)
+    if (!tipo) falla(415, 'ARCHIVO_NO_ADMITIDO', 'Sólo JPEG, PNG, WebP o PDF')
+    p.estado = 'en_revision'
+    p.es_pdf = tipo === 'application/pdf'
+    guardaCandidatura(token, c)
+    return vistaCandidatura(c)
+  }
+
+  async function subir(ruta, fd, alAvanzar, cabeceras) {
+    if (ruta === RUTA_CAND) return subirCandidatura(fd, alAvanzar, cabeceras)
     const m = ruta.match(/^\/api\/public\/empleos\/postulaciones\/([^/]+)\/documentos$/)
     const archivo = fd.get('archivo')
     const total = 8

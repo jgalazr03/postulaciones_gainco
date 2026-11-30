@@ -16,5 +16,16 @@ import '@material/web/ripple/ripple.js'
 
 import './empleos/empleos.css'
 import { arranca } from './empleos/app.js'
+import { esEnlaceDocumentos, arrancaCandidatura, candidaturaPerdida, muestraCandidaturaPerdida } from './empleos/candidatura.js'
 
-arranca()
+// `#d=<token>`: enlace de documentos de una candidatura de Reclutamiento. Esa vista arranca EN
+// LUGAR de la postulación: no lee ni toca el borrador ni el token de postulación del teléfono.
+if (esEnlaceDocumentos()) arrancaCandidatura()
+else if (candidaturaPerdida()) muestraCandidaturaPerdida(() => arranca())
+else arranca()
+
+// Si el enlace se abre en una pestaña donde el sitio ya corre (sólo cambia el fragmento), no
+// hay carga nueva: se recarga para que la vista arranque limpia, sin el estado de la postulación.
+window.addEventListener('hashchange', () => {
+  if (esEnlaceDocumentos()) location.reload()
+})

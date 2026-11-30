@@ -1158,3 +1158,39 @@ md-filled-button md-circular-progress {
   --md-circular-progress-size: 22px;
   --md-circular-progress-active-indicator-color: currentColor;
 }
+
+/* ---------- Estados de un documento revisado por RH (vista de candidatura) ---------- */
+.estado.info {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.estado.aviso {
+  background: var(--gx-aviso-contenedor);
+  color: var(--gx-aviso);
+}
+
+.parte .n small.info {
+  color: var(--md-sys-color-on-primary-container);
+  font-weight: 600;
+}
+
+.parte .n small.aviso {
+  color: var(--gx-aviso);
+  font-weight: 600;
+}
+
+.nota.exito {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  background: var(--gx-exito-contenedor);
+  color: var(--gx-on-exito-contenedor);
+  font-weight: 600;
+}
+
+.nota.exito .ic {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}

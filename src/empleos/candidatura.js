@@ -1,0 +1,368 @@
+// Vista «Tus documentos» para una candidatura de Reclutamiento que entra por el enlace de
+// WhatsApp `https://empleos.gainco.mx/#d=<token>` (Suite/.agent-workspace/empleos-publico/
+// CONTRATO-VISTA-CANDIDATURA-E3.md, v0.1).
+//
+// - El token vive SÓLO en memoria (la variable `C.token`): nunca en localStorage, sessionStorage
+//   ni en el historial. Se quita de la barra con `replaceState` antes de pedir nada.
+// - No toca la postulación de ese teléfono (borrador, token, «¿Eres …?»): `main.js` arranca esta
+//   vista EN LUGAR de `arranca()` de la postulación.
+// - Pinta la lista que manda el servidor (no el catálogo fijo), primero lo que falta o hay que
+//   repetir. Sin botón de enviar: cada archivo cuenta al subirlo y RH lo revisa.
+// - Al recargar sin el fragmento se pierde la sesión (es lo que pide el contrato): se ve la
+//   portada normal y la vista lo avisa en una línea («vuelve a tocar el enlace»). Si Android
+//   recarga la página al abrir la cámara, una marca en sessionStorage SIN el token permite decir
+//   qué pasó en vez de dejar al candidato en la portada sin explicación.
+
+import { apiCandidatura } from './api.js'
+import { camara } from './almacen.js'
+import { preparaArchivo, esPdf } from './archivos.js'
+import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa } from './papeleria.js'
+import { ISOTIPO, UI } from './ui-iconos.js'
+import { esc, fechaLarga } from './formato.js'
+
+const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
+
+// Textos de esta vista (propuestos; el dueño los aprueba junto con Reclutamiento).
+export const TEXTOS_CANDIDATURA = {
+  titulo: (n) => (n ? `${n}, estos son tus documentos` : 'Estos son tus documentos'),
+  sub: 'Tómales foto con tu teléfono. Que se lean bien.',
+  cierre: 'Listo. Recursos Humanos va a revisar tus documentos.',
+  completo: 'Ya recibimos todos tus documentos.',
+  caduca: (f) => `Este enlace sirve hasta el ${f}.`,
+  recarga: 'Si cierras esta página, vuelve a tocar el enlace que te mandamos por WhatsApp.',
+  // PENDIENTE DE APROBACIÓN DEL DUEÑO (contrato §5: «una línea propia»).
+  privacidad: 'Usamos tus documentos sólo para tu contratación en GAINCO. Para verlos, corregirlos o borrarlos escribe a info@gainco.mx.',
+  vencidoTitulo: 'Este enlace ya no sirve.',
+  vencidoSub: 'Pide uno nuevo a Recursos Humanos.',
+  sinRedTitulo: 'No pudimos abrir tus documentos',
+  sinRedSub: 'Revisa la señal de tu teléfono y vuelve a intentar. Si tienes señal y sigue sin abrir, pide un enlace nuevo a Recursos Humanos.',
+  perdidaTitulo: 'Se cerró la página al abrir la cámara',
+  perdidaSub: 'Vuelve a tocar el enlace que te mandamos por WhatsApp. Para la foto, tómala con la cámara de tu teléfono y luego elígela de la galería.',
+  irEmpleos: 'Ir a la página de empleos',
+  yaRecibido: 'Recursos Humanos ya había recibido este documento.',
+  tope: 'Ya subiste muchos archivos. Escríbenos por WhatsApp.',
+  estados: { falta: 'Falta', en_revision: 'En revisión', recibido: 'Recibido', repetir: 'Vuelve a tomarla' },
+}
+const T = TEXTOS_CANDIDATURA
+
+const RANGO = { repetir: 0, falta: 1, en_revision: 2, recibido: 3 }
+// Un estado que el sitio no conozca se pinta como «en revisión» (contrato §4).
+const estadoConocido = (e) => (Object.prototype.hasOwnProperty.call(RANGO, e) ? e : 'en_revision')
+
+const C = {
+  token: null,
+  v: 'cargando', // cargando | lista | vencido | sinred | perdida
+  data: null,
+  err: null, // texto de la pantalla «sin red»
+  ocupado: false,
+  subidas: {},
+  aviso: null, // línea informativa arriba de la lista (p. ej. 409)
+  focoDoc: null,
+}
+
+let app
+let archivoInput
+let pendiente = null
+let enVuelo = 0
+let hubConcurrencia = false
+let alSeguir = null
+
+export const esEnlaceDocumentos = () => /^#d=/.test(location.hash || '')
+
+function tokenDelEnlace() {
+  const m = /^#d=([a-f0-9]{64})$/i.exec(location.hash || '')
+  return m ? m[1].toLowerCase() : null
+}
+
+// ======================= Piezas =======================
+
+const barra = () => `<header class="barra"><div class="marca">${ISOTIPO}<span>GAINCO Empleos</span></div></header>`
+
+const botonWhatsapp = (tonal) =>
+  CONTACTO
+    ? `<md-${tonal ? 'filled-tonal' : 'filled'}-button class="ancho" href="https://wa.me/${CONTACTO.replace(/\D/g, '')}" target="_blank" rel="noopener">${UI.whatsapp.replace('<svg', '<svg slot="icon"')}Escríbenos por WhatsApp</md-${tonal ? 'filled-tonal' : 'filled'}-button>`
+    : ''
+
+function estadoDoc(doc) {
+  if (doc.estado) return estadoConocido(doc.estado)
+  const partes = doc.partes.slice(0, Math.max(1, Number(doc.partes_requeridas) || 1))
+  return partes.map((p) => estadoConocido(p.estado)).sort((a, b) => RANGO[a] - RANGO[b])[0] || 'falta'
+}
+
+// Estado por rol semántico (con etiqueta e ícono, nunca sólo color).
+function estadoParte(doc, parte) {
+  const e = estadoConocido(parte.estado || (parte.subido ? 'en_revision' : 'falta'))
+  if (e === 'recibido') return { texto: T.estados.recibido, rol: 'positivo', boton: null }
+  if (e === 'en_revision') return { texto: T.estados.en_revision, rol: 'informativo', boton: 'cambiar' }
+  if (e === 'repetir') return { texto: T.estados.repetir, rol: 'advertencia', boton: 'subir' }
+  return { texto: esDeDosLados(doc) ? T.estados.falta : ayudaDoc(doc), rol: 'neutro', boton: 'subir' }
+}
+
+function ordenados() {
+  return C.data.documentos
+    .map((d, i) => ({ d, i, r: RANGO[estadoDoc(d)] }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.d)
+}
+
+const listaDocs = () => ordenados().map((d) => tarjetaDoc(d, { subidas: C.subidas, estadoParte, accion: 'c' })).join('')
+
+// ======================= Vistas =======================
+
+const V = {
+  cargando: () => `${barra()}<main class="contenido"><div class="cargando"><md-circular-progress indeterminate aria-label="Cargando"></md-circular-progress><p>Buscando tus documentos…</p></div></main>`,
+
+  lista: () => {
+    const d = C.data
+    const todosEnviados = d.documentos.every((x) => ['en_revision', 'recibido'].includes(estadoDoc(x)))
+    const cierre = d.completo
+      ? `<p class="nota exito" role="status">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${T.completo}</span></p>`
+      : todosEnviados
+        ? `<p class="nota exito" role="status">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${T.cierre}</span></p>`
+        : ''
+    const caduca = fechaLarga(d.caduca_el)
+    return `${barra()}<main class="contenido">
+      <h1 tabindex="-1">${esc(T.titulo(d.nombre))}</h1>
+      ${cierre}
+      ${!todosEnviados ? `<p class="sub">${T.sub}</p>` : ''}
+      ${C.aviso ? `<p class="nota" role="status">${esc(C.aviso)}</p>` : ''}
+      <div class="docs" id="docs">${listaDocs()}</div>
+      <p class="ayuda">${caduca ? esc(T.caduca(caduca)) + ' ' : ''}${T.recarga}</p>
+      <p class="ayuda">${T.privacidad.replace('info@gainco.mx', '<a href="mailto:info@gainco.mx">info@gainco.mx</a>')}</p>
+    </main>${CONTACTO ? `<div class="pie">${botonWhatsapp(true)}</div>` : ''}`
+  },
+
+  vencido: () => `${barra()}<main class="contenido centro">
+      <span class="circulo">${UI.alerta}</span>
+      <h1 tabindex="-1">${T.vencidoTitulo}</h1>
+      <p class="sub">${T.vencidoSub}</p>
+    </main>${CONTACTO ? `<div class="pie">${botonWhatsapp(false)}</div>` : ''}`,
+
+  sinred: () => {
+    const boton = C.ocupado
+      ? `<md-filled-button disabled><md-circular-progress slot="icon" indeterminate aria-label="Cargando"></md-circular-progress>Intentar de nuevo</md-filled-button>`
+      : `<md-filled-button data-c="recargar">${UI.reintentar.replace('<svg', '<svg slot="icon"')}Intentar de nuevo</md-filled-button>`
+    return `${barra()}<main class="contenido centro">
+      <span class="circulo">${UI.alerta}</span>
+      <h1 tabindex="-1">${T.sinRedTitulo}</h1>
+      <p class="sub">${esc(C.err || T.sinRedSub)}</p>
+    </main><div class="pie">${boton}${botonWhatsapp(true)}</div>`
+  },
+
+  perdida: () => `${barra()}<main class="contenido centro">
+      <span class="circulo">${UI.camara}</span>
+      <h1 tabindex="-1">${T.perdidaTitulo}</h1>
+      <p class="sub">${T.perdidaSub}</p>
+    </main><div class="pie">${botonWhatsapp(false)}<md-filled-tonal-button data-c="ir-empleos">${T.irEmpleos}</md-filled-tonal-button></div>`,
+}
+
+function pinta(cambio) {
+  app.innerHTML = V[C.v]()
+  if (cambio) {
+    window.scrollTo(0, 0)
+    const h1 = app.querySelector('h1')
+    if (h1) h1.focus({ preventScroll: true })
+  }
+}
+
+function enfoca(el) {
+  if (el) Promise.resolve(el.updateComplete).then(() => el.focus({ preventScroll: true }))
+}
+
+// Repinta sólo la lista (subidas): no mueve el scroll y devuelve el foco al botón de la parte.
+function repintaDocs() {
+  const docs = document.getElementById('docs')
+  if (!docs) return pinta(false)
+  const activo = document.activeElement
+  const enDocs = activo && activo !== document.body && docs.contains(activo) ? activo.dataset && activo.dataset.k : null
+  const perdido = !activo || activo === document.body || docs.contains(activo)
+  // Si cambió el cierre o el aviso, se repinta la pantalla completa (sin mover el scroll).
+  const y = window.scrollY
+  pinta(false)
+  window.scrollTo(0, y)
+  const k = enDocs || (perdido ? C.focoDoc : null)
+  if (k) enfoca(app.querySelector(`#docs [data-k="${k}"]`))
+}
+
+// ======================= Servidor =======================
+
+async function cargar(cambio = true) {
+  try {
+    C.data = await apiCandidatura.documentos(C.token)
+    C.v = 'lista'
+    C.err = null
+  } catch (e) {
+    if (e.status === 404) C.v = 'vencido'
+    else {
+      C.v = 'sinred'
+      C.err = e.status === 0 ? null : e.status === 429 ? 'Hay mucha gente entrando ahora. Espera un minuto y vuelve a intentar.' : 'Algo falló de nuestro lado. Intenta de nuevo en un momento.'
+    }
+  }
+  C.ocupado = false
+  pinta(cambio)
+}
+
+function mensajeError(e) {
+  if (e && e.code === 'TOPE_DE_ARCHIVOS') return { msg: T.tope, prep: false, sinBoton: true }
+  if (e && (e.status === 413 || e.code === 'ARCHIVO_MUY_GRANDE')) return { msg: mensajeSubida({ code: 'MUY_GRANDE' }), prep: false }
+  if (e && (e.status === 415 || e.code === 'ARCHIVO_NO_ADMITIDO')) return { msg: mensajeSubida({ status: 415 }), prep: false }
+  if (e && e.status === 400) return { msg: mensajeSubida({ status: 400 }), prep: false }
+  if (e && e.status === 422) return { msg: T.tope, prep: false, sinBoton: true }
+  // Red, 429 y 5xx: se puede reintentar con el mismo archivo ya preparado.
+  if (e && e.status !== undefined) return { msg: e.status === 0 || e.status === 429 ? mensajeSubida(e) : 'No se pudo subir. Toca «Reintentar».', prep: true }
+  return { msg: mensajeSubida(e), prep: false }
+}
+
+async function subir(clave, parte, file) {
+  const k = `${clave}:${parte}`
+  C.aviso = null
+  C.subidas[k] = { estado: 'preparando', pct: 0, pdf: esPdf(file) }
+  repintaDocs()
+  try {
+    C.subidas[k].prep = await preparaArchivo(file)
+  } catch (e) {
+    C.subidas[k] = { estado: 'error', msg: mensajeSubida(e) }
+    repintaDocs()
+    avisa(C.subidas[k].msg)
+    return
+  }
+  await intenta(k)
+}
+
+async function intenta(k) {
+  const s = C.subidas[k]
+  if (!s || !s.prep) return
+  const [clave, parte] = k.split(':')
+  Object.assign(s, { estado: 'subiendo', pct: 0, msg: null, lenta: false })
+  repintaDocs()
+  enVuelo += 1
+  if (enVuelo > 1) hubConcurrencia = true
+  try {
+    const data = await subeConProgreso({
+      s, k, raiz: app,
+      enviar: (alAvanzar) => apiCandidatura.subir(C.token, clave, Number(parte), s.prep.blob, s.prep.nombre, alAvanzar),
+    })
+    delete C.subidas[k]
+    if (data && Array.isArray(data.documentos)) C.data = data
+    const doc = C.data.documentos.find((x) => x.clave === clave)
+    avisa(`${doc ? doc.etiqueta : 'Documento'}: ${T.estados.en_revision.toLowerCase()}.`)
+  } catch (e) {
+    enVuelo -= 1
+    if (e.status === 404) {
+      // El enlace dejó de valer con la página abierta (caducó, se anuló o se cerró la candidatura).
+      C.subidas = {}
+      C.v = 'vencido'
+      pinta(true)
+      return
+    }
+    if (e.status === 409) {
+      // RH ya confirmó esa casilla: se vuelve a pedir la lista.
+      delete C.subidas[k]
+      C.aviso = T.yaRecibido
+      avisa(T.yaRecibido)
+      await cargar(false)
+      return
+    }
+    const m = mensajeError(e)
+    C.subidas[k] = { ...s, estado: 'error', msg: m.msg, prep: m.prep ? s.prep : null, sinBoton: !!m.sinBoton }
+    avisa(m.msg)
+    repintaDocs()
+    return
+  }
+  enVuelo -= 1
+  if (enVuelo === 0 && hubConcurrencia) {
+    hubConcurrencia = false
+    try {
+      C.data = await apiCandidatura.documentos(C.token)
+    } catch {
+      /* se queda con lo último que respondió el servidor */
+    }
+  }
+  repintaDocs()
+}
+
+// ======================= Eventos =======================
+
+const ACCIONES = {
+  subir: (el) => {
+    pendiente = { clave: el.dataset.clave, parte: Number(el.dataset.parte) }
+    C.focoDoc = el.dataset.k
+    // Marca SIN el token: sólo sirve para explicar qué pasó si Android recarga la página.
+    camara.guardar({ v: 'candidatura', clave: pendiente.clave, parte: pendiente.parte })
+    archivoInput.value = ''
+    archivoInput.click()
+  },
+  reintentar: (el) => {
+    C.focoDoc = el.dataset.k
+    intenta(el.dataset.k)
+  },
+  recargar: () => {
+    if (C.ocupado) return
+    C.ocupado = true
+    pinta(false)
+    cargar(false)
+  },
+  'ir-empleos': () => {
+    window.__empleosCandidatura = false
+    C.v = 'fuera'
+    if (alSeguir) alSeguir()
+  },
+}
+
+function escucha() {
+  app.addEventListener('click', (e) => {
+    if (!window.__empleosCandidatura && C.v !== 'perdida') return
+    const el = e.target.closest('[data-c]')
+    if (!el || el.hasAttribute('disabled')) return
+    const f = ACCIONES[el.dataset.c]
+    if (f) f(el, e)
+  })
+  archivoInput.addEventListener('change', () => {
+    if (!window.__empleosCandidatura) return
+    const f = archivoInput.files && archivoInput.files[0]
+    if (f && pendiente) subir(pendiente.clave, pendiente.parte, f)
+    pendiente = null
+  })
+}
+
+function prepara() {
+  app = document.getElementById('app')
+  archivoInput = document.getElementById('archivo')
+  window.__empleosVivo = true
+  escucha()
+}
+
+// ======================= Arranque =======================
+
+export function arrancaCandidatura() {
+  prepara()
+  window.__empleosCandidatura = true
+  if (window.__empleosSinSoporte) return
+  C.token = tokenDelEnlace()
+  // El token sale de la barra (y del historial) antes de pedir nada. El estado de la entrada no
+  // lo lleva: si se recarga, la sesión se pierde a propósito (teléfono prestado).
+  history.replaceState({ candidatura: true }, '', location.pathname + location.search)
+  camara.borrar()
+  if (!C.token) {
+    C.v = 'vencido'
+    pinta(true)
+    return
+  }
+  C.v = 'cargando'
+  pinta(false)
+  cargar(true)
+}
+
+// Android recargó la página al abrir la cámara: el token se perdió (sólo vivía en memoria).
+export function candidaturaPerdida() {
+  const c = camara.leer()
+  return !!(c && c.v === 'candidatura')
+}
+
+export function muestraCandidaturaPerdida(seguir) {
+  prepara()
+  camara.borrar()
+  alSeguir = seguir
+  C.v = 'perdida'
+  pinta(true)
+}

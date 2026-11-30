@@ -15,6 +15,7 @@
 import { api } from './api.js'
 import { token as tokenGuardado, borrador, camara } from './almacen.js'
 import { preparaArchivo, esPdf } from './archivos.js'
+import { tarjetaDoc as tarjetaDocP, mensajeSubida, subeConProgreso, TEXTO_LENTA } from './papeleria.js'
 import { iconoDePuesto } from './iconos/index.js'
 import { ISOTIPO, UI, DIBUJOS } from './ui-iconos.js'
 import {
@@ -51,7 +52,7 @@ const CARGA = Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
 const T = {
   porSeguridad: 'Por seguridad, vuelve a entrar con tu teléfono y tu fecha de nacimiento.',
   camara: 'Tu teléfono cerró la página al abrir la cámara y la foto no llegó. Prueba con «Galería»: toma la foto con la cámara normal y luego elígela.',
-  lenta: 'La señal está lenta. Seguimos subiendo…',
+  lenta: TEXTO_LENTA,
   solicitudFalta: 'Sube tu solicitud de empleo: los dos lados o un PDF.',
 }
 
@@ -169,6 +170,7 @@ function vuelveA(paso, alLlegar = null, roto = false) {
 }
 
 window.addEventListener('popstate', (e) => {
+  if (window.__empleosCandidatura) return // la vista de candidatura (candidatura.js) no usa el historial
   const st = e.state
   if (!st || !st.gx || st.carga !== CARGA) {
     // Entrada de una carga anterior (o ajena): se trata como el inicio y se sigue hacia atrás,
@@ -356,87 +358,12 @@ function errAttr(campo) {
 
 // ======================= Documentos =======================
 
-const AYUDA_DOC = [
-  [/domicilio/i, 'Recibo de luz, agua o gas.'],
-  [/seguro social|nss/i, 'Hoja del IMSS.'],
-  [/situaci[oó]n fiscal|constancia/i, 'La del SAT, con tu RFC.'],
-]
-
-function ayudaDoc(doc) {
-  if (doc.obligatorio && esDeDosLados(doc)) return 'Tiene dos lados: toma una foto de cada uno. Si la tienes en PDF, súbela completa en el primero.'
-  if (esDeDosLados(doc)) return 'Por los dos lados, o un PDF con los dos.'
-  for (const [re, t] of AYUDA_DOC) if (re.test(doc.etiqueta) || re.test(doc.clave)) return t
-  return 'Foto o PDF'
-}
-
 const solicitud = () => (S.post ? S.post.documentos.find((x) => x.obligatorio) : null)
 const faltan = () => (S.post ? S.post.documentos.filter((x) => !x.completo).length : 0)
 const subiendoAlgo = () => Object.values(S.subidas).some((s) => s.estado !== 'error')
 
-// El servidor manda: con un PDF en la parte 1, `partes_requeridas` baja a 1 y la parte 2
-// ya no se pide. Se pinta sólo hasta `partes_requeridas`.
-function partesVisibles(doc) {
-  const req = Math.max(1, Number(doc.partes_requeridas) || 1)
-  const partes = doc.partes.filter((p) => p.parte <= req)
-  return partes.length ? partes : doc.partes.slice(0, 1)
-}
-
-// Documento que el catálogo pide por dos lados (aunque ahora baste un PDF).
-const esDeDosLados = (doc) => doc.partes_requeridas === 2 || doc.partes.length === 2
-
-function nombreParte(doc, parte) {
-  if (!esDeDosLados(doc)) return null
-  if (parte.subido && parte.es_pdf && doc.partes_requeridas < 2) return 'Documento completo (PDF)'
-  return parte.parte === 1 ? 'Lado de enfrente' : 'Lado de atrás'
-}
-
-function filaParte(doc, parte, grande) {
-  const k = `${doc.clave}:${parte.parte}`
-  const s = S.subidas[k]
-  const nombre = nombreParte(doc, parte)
-  const titulo = nombre || doc.etiqueta
-  // Nombre completo para el lector de pantalla: «INE, lado de enfrente».
-  const quien = nombre ? `${doc.etiqueta}, ${nombre[0].toLowerCase()}${nombre.slice(1)}` : doc.etiqueta
-  const datos = `data-k="${esc(k)}" data-clave="${esc(doc.clave)}" data-parte="${parte.parte}"`
-  let estado = `<span class="estado">${UI.doc}</span>`
-  let detalle = parte.subido ? `<small class="ok">Subido</small>` : `<small>${nombre ? 'Falta' : esc(ayudaDoc(doc))}</small>`
-  let boton = ''
-  let extra = ''
-  if (parte.subido) estado = `<span class="estado si">${UI.ok}</span>`
-
-  if (s && s.estado !== 'error') {
-    const t = s.estado === 'preparando' ? (s.pdf ? 'Preparando…' : 'Preparando la foto…') : s.lenta ? T.lenta : `Subiendo… ${Math.round((s.pct || 0) * 100)}%`
-    detalle = `<small data-texto-subida="${esc(k)}">${t}</small>`
-    extra = `<md-linear-progress data-progreso="${esc(k)}" aria-label="Subiendo ${esc(quien)}" ${s.estado === 'preparando' ? 'indeterminate' : `value="${s.pct || 0}"`}></md-linear-progress>`
-  } else if (s && s.estado === 'error') {
-    estado = `<span class="estado mal">${UI.alerta}</span>`
-    detalle = `<small class="mal" role="alert">${esc(s.msg)}</small>`
-    boton = s.prep
-      ? `<md-filled-tonal-button class="chico" data-a="reintentar" ${datos} aria-label="Reintentar ${esc(quien)}">Reintentar</md-filled-tonal-button>`
-      : `<md-filled-tonal-button class="chico" data-a="subir" ${datos} aria-label="Elegir otro archivo: ${esc(quien)}">Elegir otro</md-filled-tonal-button>`
-  } else if (parte.subido) {
-    boton = `<md-filled-tonal-button class="chico" data-a="subir" ${datos} aria-label="Cambiar ${esc(quien)}">Cambiar</md-filled-tonal-button>`
-  } else if (!grande) {
-    boton = `<md-filled-tonal-button class="chico" data-a="subir" ${datos} aria-label="Subir ${esc(quien)}">Subir</md-filled-tonal-button>`
-  }
-  const principal =
-    grande && !parte.subido && !s
-      ? `<md-filled-button class="ancho" data-a="subir" ${datos} aria-label="Tomar foto: ${esc(quien)}">${UI.camara.replace('<svg', '<svg slot="icon"')}Tomar foto del ${esc((nombre || 'documento').toLowerCase())}</md-filled-button>`
-      : ''
-  return `<div class="parte"><div class="fila">${estado}<div class="n">${esc(titulo)}${detalle}</div>${boton}</div>${extra}${principal}</div>`
-}
-
-function tarjetaDoc(doc, destacado) {
-  const partes = partesVisibles(doc)
-  const doble = esDeDosLados(doc)
-  const clase = `doc ${destacado ? 'destacado' : ''} ${doc.completo && !destacado ? 'listo' : ''}`
-  if (!doble && !destacado) return `<div class="${clase}">${filaParte(doc, partes[0], false)}</div>`
-  return `<div class="${clase}">
-    ${destacado ? `<span class="etiqueta">Obligatorio</span>` : ''}
-    <div class="titulo-doc">${esc(doc.etiqueta)}<small>${esc(ayudaDoc(doc))}</small></div>
-    ${partes.map((p, i) => (i ? '<div class="separador"></div>' : '') + filaParte(doc, p, destacado)).join('')}
-  </div>`
-}
+// Las piezas de la tarjeta viven en `papeleria.js` (las usa también la vista de candidatura).
+const tarjetaDoc = (doc, destacado) => tarjetaDocP(doc, { destacado, subidas: S.subidas })
 
 function listaDocs() {
   if (!S.post) return ''
@@ -951,20 +878,6 @@ function mensajeError(e, contexto) {
   return { texto: 'Algo falló de nuestro lado. Intenta de nuevo en un momento.' }
 }
 
-function mensajeSubida(e) {
-  if (e && e.code === 'MUY_GRANDE') return 'Este archivo pesa más de 10 MB. Toma una foto nueva o elige otro archivo.'
-  if (e && (e.code === 'NO_SE_LEE' || e.code === 'TIPO')) return 'No pudimos leer este archivo. Toma una foto nueva o elige un PDF.'
-  if (!e || e.status === undefined) return 'No se pudo subir. Intenta de nuevo.'
-  if (e.status === 0) return 'Se cortó la conexión. Toca «Reintentar».'
-  if (e.status === 413 || e.code === 'FILE_UPLOAD_ERROR') return 'Este archivo pesa más de 10 MB o no se pudo recibir. Toma una foto nueva o elige otro archivo.'
-  // El servidor dice cuál de sus dos reglas fue (tope de archivos o documento que no recibe).
-  if (e.code === 'BUSINESS_RULE_VIOLATION') return e.message && !/^HTTP /.test(e.message) ? e.message : 'Por ahora no podemos recibir este documento. Intenta más tarde.'
-  if (e.status === 415 || e.status === 400) return 'Este archivo no se puede usar. Sube una foto o un PDF.'
-  if (e.status === 429) return 'Hay mucha gente subiendo archivos ahora. Espera un minuto y toca «Reintentar».'
-  if (e.status === 404) return 'Tu postulación no se encontró. Entra de nuevo en «Ya me postulé».'
-  return 'No se pudo subir. Toca «Reintentar».'
-}
-
 // ======================= Validación por paso =======================
 
 function valida() {
@@ -1264,23 +1177,12 @@ async function intentaSubida(k, renovado = false) {
   repintaDocs()
   enVuelo += 1
   if (enVuelo > 1) hubConcurrencia = true
-  // Si la barra no se mueve en 30 s, se dice que la señal está lenta (no que se colgó).
-  const vigia = setInterval(() => {
-    if (s.estado !== 'subiendo' || s.lenta || Date.now() - s.ultimo < 30000) return
-    s.lenta = true
-    const txt = app.querySelector(`[data-texto-subida="${k}"]`)
-    if (txt) txt.textContent = T.lenta
-  }, 5000)
   let reintenta = false
   try {
-    const data = await api.subirDocumento(S.token, clave, Number(parte), s.prep.blob, s.prep.nombre, (p) => {
-      if (p > s.pct) s.ultimo = Date.now()
-      s.pct = p
-      s.lenta = false
-      const barraP = app.querySelector(`[data-progreso="${k}"]`)
-      if (barraP) barraP.value = p
-      const txt = app.querySelector(`[data-texto-subida="${k}"]`)
-      if (txt) txt.textContent = `Subiendo… ${Math.round(p * 100)}%`
+    // Barra, «Subiendo… N%» y aviso de señal lenta: `subeConProgreso` (papeleria.js).
+    const data = await subeConProgreso({
+      s, k, raiz: app,
+      enviar: (alAvanzar) => api.subirDocumento(S.token, clave, Number(parte), s.prep.blob, s.prep.nombre, alAvanzar),
     })
     delete S.subidas[k]
     if (data && data.documentos) S.post = data
@@ -1290,7 +1192,6 @@ async function intentaSubida(k, renovado = false) {
     if (e.status === 404 && S.v === 'paso' && !renovado && (await renuevaToken())) {
       reintenta = true
     } else if (e.status === 404 && S.v === 'mios') {
-      clearInterval(vigia)
       enVuelo -= 1
       tokenVencido()
       return
@@ -1301,7 +1202,6 @@ async function intentaSubida(k, renovado = false) {
       avisa(S.subidas[k].msg)
     }
   }
-  clearInterval(vigia)
   enVuelo -= 1
   if (reintenta) return intentaSubida(k, true)
   if (enVuelo === 0 && hubConcurrencia) {

@@ -43,14 +43,14 @@ export function interpreta(status, cuerpo) {
   throw new ErrorApi(status, e.code, e.message, campo, primero && primero.code)
 }
 
-async function pedirReal(metodo, ruta, json) {
+async function pedirReal(metodo, ruta, json, cabeceras) {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null
   const reloj = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null
   let r
   try {
     r = await fetch(BASE + ruta, {
       method: metodo,
-      headers: json ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
+      headers: { ...(json ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' }), ...(cabeceras || {}) },
       body: json ? JSON.stringify(json) : undefined,
       signal: ctrl ? ctrl.signal : undefined,
     })
@@ -65,16 +65,22 @@ async function pedirReal(metodo, ruta, json) {
   } catch {
     cuerpo = null
   }
-  return interpreta(r.status, cuerpo)
+  try {
+    return interpreta(r.status, cuerpo)
+  } catch (e) {
+    if (r.status === 429) e.reintentarEn = Number(r.headers.get('Retry-After')) || null
+    throw e
+  }
 }
 
 // XHR y no fetch: fetch no informa el avance de una subida y aquí se necesita una
 // barra por archivo (fotos de varios MB por la red de una planta).
-function subirReal(ruta, formData, alAvanzar) {
+function subirReal(ruta, formData, alAvanzar, cabeceras) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', BASE + ruta)
     xhr.setRequestHeader('Accept', 'application/json')
+    for (const [c, v] of Object.entries(cabeceras || {})) xhr.setRequestHeader(c, v)
     xhr.timeout = 180000
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && alAvanzar) alAvanzar(e.loaded / e.total)
@@ -89,6 +95,7 @@ function subirReal(ruta, formData, alAvanzar) {
       try {
         resolve(interpreta(xhr.status, cuerpo))
       } catch (err) {
+        if (xhr.status === 429) err.reintentarEn = Number(xhr.getResponseHeader('Retry-After')) || null
         reject(err)
       }
     }
@@ -98,7 +105,7 @@ function subirReal(ruta, formData, alAvanzar) {
   })
 }
 
-const pedir = async (metodo, ruta, json) => (await obtenerTransporte()).pedir(metodo, ruta, json)
+const pedir = async (metodo, ruta, json, cabeceras) => (await obtenerTransporte()).pedir(metodo, ruta, json, cabeceras)
 const tok = (t) => encodeURIComponent(t)
 
 export const api = {
@@ -113,6 +120,23 @@ export const api = {
     fd.append('parte', String(parte))
     fd.append('archivo', archivo, nombre)
     return (await obtenerTransporte()).subir(`/api/public/empleos/postulaciones/${tok(token)}/documentos`, fd, alAvanzar)
+  },
+}
+
+// Documentos de una candidatura de Reclutamiento (CONTRATO-VISTA-CANDIDATURA-E3.md §3). El
+// token del enlace viaja SÓLO en la cabecera `X-Enlace-Documentos`, nunca en la ruta ni en la
+// consulta. Es una cabecera no simple: el navegador hace preflight CORS y el servidor debe
+// incluirla en `Access-Control-Allow-Headers`.
+const RUTA_DOCS_CANDIDATURA = '/api/public/reclutamiento/documentos'
+const enlace = (token) => ({ 'X-Enlace-Documentos': token })
+export const apiCandidatura = {
+  documentos: (token) => pedir('GET', RUTA_DOCS_CANDIDATURA, undefined, enlace(token)),
+  async subir(token, clave, parte, archivo, nombre, alAvanzar) {
+    const fd = new FormData()
+    fd.append('clave', clave)
+    fd.append('parte', String(parte))
+    fd.append('archivo', archivo, nombre)
+    return (await obtenerTransporte()).subir(RUTA_DOCS_CANDIDATURA, fd, alAvanzar, enlace(token))
   },
 }
 
