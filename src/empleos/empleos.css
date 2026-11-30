@@ -1194,3 +1194,21 @@ md-filled-button md-circular-progress {
   height: 22px;
   flex: none;
 }
+
+/* ---------- Compartir una vacante ---------- */
+.cabeza-vacante + md-text-button.compartir {
+  align-self: flex-start;
+  margin: -8px 0 -4px -12px;
+}
+
+.enlace-compartir {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}

@@ -6,13 +6,16 @@
 // del aviso va en el paso del nombre, «No veo mi puesto» tiene un paso propio para puesto y
 // ciudad, la lista de documentos se pinta desde lo que devuelve el servidor.
 //
-// Navegación: cada pantalla y cada paso es una entrada del historial (misma URL, estado
-// en `history.state`), así que el gesto atrás de Android retrocede un paso y no saca del
-// sitio. `pinta()` es la ÚNICA que decide qué se ve, a partir de `S`; si la vista que
+// Navegación: cada pantalla y cada paso es una entrada del historial (estado en
+// `history.state`), así que el gesto atrás de Android retrocede un paso y no saca del
+// sitio. La dirección dice dónde está: `/vacante/<slug>` en el detalle de una vacante y en los
+// pasos de su postulación, `/` en todo lo demás (`rutaDe()`; slug de `slug.js`, el mismo que usa
+// `server.js` para la vista previa al compartir). `pinta()` es la ÚNICA que decide qué se ve, a partir de `S`; si la vista que
 // pinta no es la de la entrada (p. ej. se pidió documentos sin postulación), corrige la
 // entrada con `replaceState`. Las entradas de una carga anterior de la página no se aceptan.
 
 import { api } from './api.js'
+import { slugsDe, resuelveSlug, slugDeRuta, rutaVacante } from './slug.js'
 import { token as tokenGuardado, borrador, camara } from './almacen.js'
 import { preparaArchivo, esPdf } from './archivos.js'
 import { tarjetaDoc as tarjetaDocP, mensajeSubida, subeConProgreso, TEXTO_LENTA } from './papeleria.js'
@@ -67,8 +70,12 @@ const S = {
   vacId: null,
   paso: 0,
   idx: 0,
-  hoja: false,
+  hoja: false, // hoja inferior abierta: false | 'aviso' | 'compartir'
   vacantes: [],
+  slugs: new Map(), // id de vacante → slug canónico (slug.js)
+  slugPedido: null, // slug de la dirección con la que se abrió la página, hasta que lleguen las vacantes
+  vacPedida: null, // id de la vacante de esa dirección, ya resuelta, mientras no se haya abierto
+  noDisponible: false, // se abrió /vacante/<slug> de una vacante que ya no está publicada
   vacantesListas: false,
   abiertas: true,
   avisoVersion: '2026-11-30',
@@ -118,24 +125,45 @@ const sueldoTexto = (v) => `Alrededor de ${pesos(v.sueldo_semanal_neto)} libres 
 const sueldoFila = (v) => `Alrededor de ${pesos(v.sueldo_semanal_neto)}<small>libres por semana completa</small>`
 const lugar = (v, extra) => [v.planta, v.ciudad, extra].filter(Boolean).join(' · ')
 
+// Lo que se comparte de una vacante: el título es el mismo de la vista previa (server.js).
+function datosCompartir(v) {
+  const slug = S.slugs.get(v.id)
+  const url = location.origin + (slug ? rutaVacante(slug) : '/')
+  const puesto = nombreVacante(v)
+  const donde = [v.planta, v.ciudad].filter(Boolean).join(', ')
+  return {
+    title: `${[puesto, v.planta, v.ciudad].filter(Boolean).join(' · ')} | Empleos GAINCO`,
+    text: `${puesto}${donde ? ` en ${donde}` : ''}. Postúlate aquí:`,
+    url,
+  }
+}
 // ======================= Historial =======================
 
 function estadoActual() {
   return { gx: 1, carga: CARGA, v: S.v, vacId: S.vacId, paso: S.paso, idx: S.idx, hoja: S.hoja }
 }
 
+// La dirección de la vista actual. Mientras cargan las vacantes (o si el servidor no contestó)
+// se conserva la de la vacante pedida, para que recargar o «Intentar de nuevo» la siga abriendo.
+function rutaDe() {
+  if ((S.v === 'detalle' || S.v === 'paso') && S.vacId && S.slugs.has(S.vacId)) return rutaVacante(S.slugs.get(S.vacId))
+  if ((S.v === 'cargando' || S.v === 'pausa') && S.slugPedido) return rutaVacante(S.slugPedido)
+  return '/'
+}
+const urlDe = () => rutaDe() + location.search
+
 function ir(v, extra = {}) {
-  Object.assign(S, { v, err: null, ocupado: false }, extra)
+  Object.assign(S, { v, err: null, ocupado: false, noDisponible: false }, extra)
   S.idx += 1
   S.hoja = false
-  history.pushState(estadoActual(), '')
+  history.pushState(estadoActual(), '', urlDe())
   persiste()
   pinta(true)
 }
 
 function reemplaza(v, extra = {}) {
   Object.assign(S, { v, err: null, ocupado: false }, extra)
-  history.replaceState(estadoActual(), '')
+  history.replaceState(estadoActual(), '', urlDe())
   persiste()
   pinta(true)
 }
@@ -188,12 +216,12 @@ window.addEventListener('popstate', (e) => {
     return
   }
   if (misma && !S.hoja && st.hoja) {
-    S.hoja = true
+    S.hoja = st.hoja === 'compartir' ? 'compartir' : 'aviso'
     abreHoja()
     return
   }
   guarda()
-  Object.assign(S, { v: st.v, vacId: st.vacId, paso: st.paso, idx: st.idx, hoja: !!st.hoja, err: null, ocupado: false })
+  Object.assign(S, { v: st.v, vacId: st.vacId, paso: st.paso, idx: st.idx, hoja: st.hoja ? (st.hoja === 'compartir' ? 'compartir' : 'aviso') : false, err: null, ocupado: false, noDisponible: false })
   if (S.corrige && !(st.v === 'paso' && st.paso === S.corrige.paso)) S.corrige = null
   persiste()
   const cb = S.alLlegar
@@ -445,6 +473,7 @@ const V = {
   inicio: () => ({
     html: `${barra()}<main class="contenido">
         <div><h1 tabindex="-1">Trabajo en planta, con pago cada semana</h1><p class="sub" style="margin-top:8px">Elige un puesto y mándanos tus datos desde tu teléfono.</p></div>
+        ${S.noDisponible ? `<p class="nota aviso" role="status">Esa vacante ya no está disponible.</p>` : ''}
         <md-filled-tonal-button class="ancho" data-a="regreso">Ya me postulé: subir documentos</md-filled-tonal-button>
         <h2>Vacantes de hoy</h2>
         <div class="vacantes" id="vacantes" ${S.vacantesListas ? '' : 'aria-busy="true"'}>${tarjetasVacantes()}</div>
@@ -474,6 +503,7 @@ const V = {
     return {
       html: `${barra('Vacante')}<main class="contenido">
         <div class="cabeza-vacante">${icono(v, true)}<div><h1 tabindex="-1">${esc(nombreVacante(v))}</h1><p class="sub">${esc(lugar(v))}</p></div></div>
+        <md-text-button class="compartir" data-a="compartir">${UI.compartir.replace('<svg', '<svg slot="icon"')}Compartir</md-text-button>
         ${filas.length ? `<dl class="datos">${filas.map((f) => `<div class="${f[2] === 'largo' ? 'apilado' : ''}"><dt>${f[0]}</dt><dd class="${f[2] || ''}">${f[1]}</dd></div>`).join('')}</dl>` : ''}
         ${linea ? `<p class="ayuda" style="margin-top:-6px">${linea}</p>` : ''}
         ${v.requisitos && v.requisitos.length ? `<h2>Lo que necesitas</h2><ul class="lista">${v.requisitos.map((r) => `<li>${UI.ok}<span>${esc(r)}</span></li>`).join('')}</ul>` : ''}
@@ -652,7 +682,7 @@ const V = {
 }
 
 function hojaAviso() {
-  return `<div class="hoja" data-a="cerrar-fondo"><div class="panel" role="dialog" aria-modal="true" aria-labelledby="t-aviso" tabindex="-1">
+  return `<div class="hoja" data-a="cerrar-fondo" data-hoja="aviso"><div class="panel" role="dialog" aria-modal="true" aria-labelledby="t-aviso" tabindex="-1">
     <span class="agarradera" aria-hidden="true"></span>
     <h2 id="t-aviso">Aviso de privacidad</h2>
     <p><b>GALAZ INGENIERIA Y CONSTRUCCION S.A. DE C.V.</b> (GAINCO), con domicilio en Zaragoza 210, Zona Centro, 25700, Monclova, Coahuila, es responsable de tus datos personales.</p>
@@ -663,22 +693,64 @@ function hojaAviso() {
     <md-filled-button class="ancho" data-a="cerrar">Entendido</md-filled-button></div></div>`
 }
 
+// «Compartir» sin Web Share (navegadores de escritorio, algunos WebView): WhatsApp y copiar el
+// enlace. El enlace va escrito también, para copiarlo a mano si el portapapeles no deja.
+function hojaCompartir() {
+  const v = vacante()
+  if (!v) return ''
+  const c = datosCompartir(v)
+  const wa = `https://wa.me/?text=${encodeURIComponent(`${c.text} ${c.url}`)}`
+  return `<div class="hoja" data-a="cerrar-fondo" data-hoja="compartir"><div class="panel" role="dialog" aria-modal="true" aria-labelledby="t-compartir" tabindex="-1">
+    <span class="agarradera" aria-hidden="true"></span>
+    <h2 id="t-compartir">Compartir</h2>
+    <p class="enlace-compartir" id="enlace-compartir">${esc(c.url)}</p>
+    <md-filled-button class="ancho whatsapp" href="${esc(wa)}" target="_blank" rel="noopener">${UI.whatsapp.replace('<svg', '<svg slot="icon"')}WhatsApp</md-filled-button>
+    <md-filled-tonal-button class="ancho" data-a="copiar">${UI.copiar.replace('<svg', '<svg slot="icon"')}Copiar enlace</md-filled-tonal-button>
+    <md-text-button class="ancho" data-a="cerrar">Cerrar</md-text-button></div></div>`
+}
+
+async function copiaTexto(t) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(t)
+      return true
+    }
+  } catch {
+    /* sin permiso: se intenta a la antigua */
+  }
+  try {
+    const area = document.createElement('textarea')
+    area.value = t
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 // La hoja se agrega encima de la pantalla sin repintarla: lo de atrás queda `inert` (el foco
 // no se escapa) y al cerrarla el foco vuelve al botón que la abrió, sin mover el scroll.
 function abreHoja() {
   if (app.querySelector('.hoja')) return
   for (const el of Array.from(app.children)) el.setAttribute('inert', '')
-  app.insertAdjacentHTML('beforeend', hojaAviso())
+  app.insertAdjacentHTML('beforeend', S.hoja === 'compartir' ? hojaCompartir() : hojaAviso())
   const panel = app.querySelector('.hoja .panel')
   if (panel) panel.focus({ preventScroll: true })
 }
 
 function cierraHoja(devuelveFoco) {
   const h = app.querySelector('.hoja')
+  const cual = (h && h.dataset.hoja) || 'aviso'
   if (h) h.remove()
   app.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'))
   if (devuelveFoco) {
-    const b = app.querySelector('[data-a="aviso"]')
+    const b = app.querySelector(`[data-a="${cual}"]`)
     if (b) b.focus({ preventScroll: true })
   }
 }
@@ -704,8 +776,8 @@ function pinta(cambioDeVista) {
   normaliza()
   // La entrada del historial dice lo que se ve (si normaliza cambió algo, se corrige aquí).
   const st = history.state
-  if (!st || st.carga !== CARGA || st.v !== S.v || st.paso !== S.paso || st.vacId !== S.vacId) {
-    history.replaceState(estadoActual(), '')
+  if (!st || st.carga !== CARGA || st.v !== S.v || st.paso !== S.paso || st.vacId !== S.vacId || location.pathname !== rutaDe()) {
+    history.replaceState(estadoActual(), '', urlDe())
   }
   const vista = V[S.v] || V.inicio
   const { html } = vista()
@@ -1220,6 +1292,7 @@ async function cargaVacantes() {
     const data = await api.vacantes()
     S.abiertas = data.postulaciones_abiertas === true
     S.vacantes = Array.isArray(data.vacantes) ? data.vacantes : []
+    S.slugs = slugsDe(S.vacantes)
     if (data.aviso_version) S.avisoVersion = data.aviso_version
     S.vacantesListas = true
     S.caido = false
@@ -1352,12 +1425,47 @@ const ACCIONES = {
     intentaSubida(el.dataset.k)
   },
   aviso: () => {
-    S.hoja = true
+    S.hoja = 'aviso'
     if (S.corrige) S.corrige.roto = true // apilar la hoja corta el camino de regreso a «Revisa»
     history.pushState(estadoActual(), '')
     abreHoja()
   },
   cerrar: () => history.back(),
+  // Web Share donde exista (Android: la hoja del sistema, con WhatsApp); si no, la hoja propia.
+  compartir: async () => {
+    const v = vacante()
+    if (!v || S.hoja) return
+    const datos = datosCompartir(v)
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share(datos)
+        return
+      } catch (e) {
+        if (e && e.name === 'AbortError') return // la cerró sin elegir
+      }
+    }
+    S.hoja = 'compartir'
+    history.pushState(estadoActual(), '')
+    abreHoja()
+  },
+  copiar: async (el) => {
+    const v = vacante()
+    if (!v) return
+    if (await copiaTexto(datosCompartir(v).url)) {
+      el.innerHTML = `${UI.ok.replace('<svg', '<svg slot="icon"')}Enlace copiado`
+      avisa('Enlace copiado')
+      return
+    }
+    // Sin portapapeles: el enlace queda seleccionado para copiarlo a mano.
+    const p = document.getElementById('enlace-compartir')
+    const sel = window.getSelection && window.getSelection()
+    if (p && sel) {
+      const r = document.createRange()
+      r.selectNodeContents(p)
+      sel.removeAllRanges()
+      sel.addRange(r)
+    }
+  },
   'cerrar-fondo': (el, e) => {
     if (e.target === el) history.back()
   },
@@ -1403,7 +1511,10 @@ const ACCIONES = {
     tokenGuardado.borrar()
     Object.assign(S, { token: null, tokenPropio: false, post: null, quien: null, quienOk: true, d: datosVacios(), vacId: null, subidas: {} })
     if (q && q.origen === 'token') reemplaza('regreso')
-    else reemplaza(S.abiertas ? 'inicio' : 'pausa', { idx: 0 })
+    else {
+      reemplaza(S.abiertas ? 'inicio' : 'pausa', { idx: 0 })
+      abreVacantePedida()
+    }
   },
 }
 
@@ -1511,17 +1622,17 @@ async function continuaBorrador(b, cam) {
   if (paso >= P('documentos') && !S.token) paso = P('experiencia')
   S.v = S.abiertas ? 'inicio' : 'pausa'
   S.idx = 0
-  history.replaceState(estadoActual(), '')
+  history.replaceState(estadoActual(), '', urlDe())
   if (S.vacId) {
     S.idx += 1
     S.v = 'detalle'
-    history.pushState(estadoActual(), '')
+    history.pushState(estadoActual(), '', urlDe())
   }
   for (let i = 0; i <= paso; i++) {
     S.idx += 1
     S.v = 'paso'
     S.paso = i
-    history.pushState(estadoActual(), '')
+    history.pushState(estadoActual(), '', urlDe())
   }
   if (paso >= P('documentos')) {
     app.innerHTML = V.cargando().html
@@ -1549,6 +1660,7 @@ function sigueArranque() {
     }
     return
   }
+  resuelvePedida()
   // El candidato ya se movió (tocó «Ya me postulé» mientras cargaba): no se le interrumpe.
   if (!['inicio', 'cargando', 'pausa'].includes(S.v)) return
   const b = borrador.leer()
@@ -1583,17 +1695,43 @@ function sigueArranque() {
     marcaCamara(cam)
     S.v = S.abiertas ? 'inicio' : 'pausa'
     S.idx = 0
-    history.replaceState(estadoActual(), '')
+    history.replaceState(estadoActual(), '', urlDe())
     S.post = null
     ir('mios')
     return
   }
-  if (S.v === 'inicio' && S.abiertas) {
+  if (S.vacPedida && S.abiertas) {
+    S.v = 'inicio'
+    S.idx = 0
+    history.replaceState(estadoActual(), '', urlDe())
+    abreVacantePedida()
+    return
+  }
+  if (S.v === 'inicio' && S.abiertas && !S.noDisponible) {
     pintaVacantes()
     return
   }
   S.v = S.abiertas ? 'inicio' : 'pausa'
   pinta(true)
+}
+
+// `/vacante/<slug>` con la que se abrió la página → id de la vacante (o «ya no está»). Se resuelve
+// una vez, cuando llegan las vacantes. La dirección vieja (texto que ya no es el canónico) se
+// corrige sola al pintar.
+function resuelvePedida() {
+  if (!S.slugPedido) return
+  const r = resuelveSlug(S.vacantes, S.slugPedido)
+  S.slugPedido = null
+  S.vacPedida = r ? r.vacante.id : null
+  S.noDisponible = !r
+}
+
+// Abre el detalle de la vacante pedida ENCIMA del inicio: el gesto atrás lleva a la lista.
+function abreVacantePedida() {
+  const id = S.vacPedida
+  S.vacPedida = null
+  if (!id || !S.abiertas || S.v !== 'inicio' || !S.vacantes.some((v) => v.id === id)) return
+  ir('detalle', { vacId: id })
 }
 
 export async function arranca() {
@@ -1605,9 +1743,11 @@ export async function arranca() {
   camInicial = cam
   // Sin nada que retomar, la portada se pinta ya y la lista llega después: el título no espera
   // a la red (es el elemento LCP).
-  const directo = !(b && b.v === 'paso') && !(cam && cam.v === 'mios' && S.token)
+  // Con `/vacante/<slug>`, «Cargando» hasta saber qué vacante es (la dirección se conserva).
+  S.slugPedido = slugDeRuta(location.pathname)
+  const directo = !(b && b.v === 'paso') && !(cam && cam.v === 'mios' && S.token) && !S.slugPedido
   S.v = directo ? 'inicio' : 'cargando'
-  history.replaceState(estadoActual(), '')
+  history.replaceState(estadoActual(), '', urlDe())
   pinta(directo)
   await cargaVacantes()
   sigueArranque()

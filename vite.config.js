@@ -1,12 +1,13 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
+import { VACANTES as VACANTES_SIMULADAS } from './src/empleos/mock-vacantes.js'
 
 // Multi-página: cada HTML de la raíz es una entrada independiente.
 //   index.html         → sitio público de empleos (postulación)
 //   apoyo-escolar.html → registro del apoyo de útiles escolares
-// Son dos productos distintos que comparten dominio y deploy, no una SPA con
-// rutas: no hay router de cliente y nunca lo hubo.
+// Los sirve `server.js` (no `vite preview` ni `serve`): `/`, `/vacante/<slug>`, `/d/<token>` y
+// `/apoyo-escolar` (ver CLAUDE.md, «Cómo se sirve el sitio»).
 const entry = (file) => fileURLToPath(new URL(file, import.meta.url))
 
 // index.html del sitio de empleos:
@@ -39,10 +40,28 @@ function empleosHtml(env) {
   }
 }
 
+// `dist/config.json`: lo que el servidor del sitio (`server.js`) necesita saber del build. La base
+// de la API es la MISMA con la que se compiló el JS (`VITE_API_BASE`), así el servidor pide las
+// vacantes al mismo lugar que el navegador sin una variable nueva en Railway. En el build simulado
+// lleva las vacantes simuladas (no hay API): `/vacante/<slug>` sale igual que contra la real.
+// `server.js` no publica este archivo.
+function configServidor(env) {
+  const mock = env.VITE_EMPLEOS_MOCK === '1'
+  return {
+    name: 'empleos-config-servidor',
+    apply: 'build',
+    generateBundle() {
+      const config = { apiBase: (env.VITE_API_BASE || '').replace(/\/+$/, ''), mock }
+      if (mock) config.vacantes = VACANTES_SIMULADAS
+      this.emitFile({ type: 'asset', fileName: 'config.json', source: JSON.stringify(config, null, 2) + '\n' })
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   return {
-    plugins: [tailwindcss(), empleosHtml(env)],
+    plugins: [tailwindcss(), empleosHtml(env), configServidor(env)],
     build: {
       target: 'es2020',
       rollupOptions: {

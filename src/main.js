@@ -18,6 +18,11 @@ import './empleos/empleos.css'
 import { arranca } from './empleos/app.js'
 import { esEnlaceDocumentos, arrancaCandidatura, candidaturaPerdida, muestraCandidaturaPerdida } from './empleos/candidatura.js'
 
+// `/d/<token>` (alternativa al fragmento, CONTRATO-VISTA-CANDIDATURA-E3.md): el token pasa al
+// fragmento ANTES de pedir nada y la dirección queda en `/`; de ahí sigue igual que `#d=`.
+const rutaD = /^\/d\/([^/]+)\/?$/.exec(location.pathname)
+if (rutaD) history.replaceState(null, '', '/' + location.search + '#d=' + rutaD[1])
+
 // `#d=<token>`: enlace de documentos de una candidatura de Reclutamiento. Esa vista arranca EN
 // LUGAR de la postulación: no lee ni toca el borrador ni el token de postulación del teléfono.
 if (esEnlaceDocumentos()) arrancaCandidatura()
