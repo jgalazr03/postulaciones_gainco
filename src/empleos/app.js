@@ -231,6 +231,7 @@ function opcionesRadio(nombre, opciones, elegida) {
 const AYUDA_DOC = [
   [/domicilio/i, 'Recibo de luz, agua o gas.'],
   [/seguro social|nss/i, 'Hoja del IMSS.'],
+  [/situaci[oó]n fiscal|constancia/i, 'La del SAT, con tu RFC.'],
 ]
 
 function ayudaDoc(doc) {
@@ -624,6 +625,7 @@ function avisa(texto) {
 function mensajeError(e, contexto) {
   if (!e || e.status === undefined) return { texto: 'Algo salió mal. Intenta de nuevo.' }
   if (e.status === 0) return { texto: 'No hay conexión. Revisa la señal de tu teléfono y vuelve a intentar. Lo que escribiste no se pierde.', red: true }
+  if (e.code === 'DEMASIADOS_INTENTOS') return { texto: 'Demasiados intentos. Espera 15 minutos y vuelve a intentar.' }
   if (e.status === 429) return { texto: 'Hiciste muchos intentos seguidos. Espera unos minutos y vuelve a intentar.' }
   if (e.code === 'POSTULACIONES_PAUSADAS' || e.status === 503) return { texto: 'Por el momento no estamos recibiendo postulaciones.', pausa: true }
   if (e.code === 'EDAD_MINIMA') return { texto: 'Necesitas tener 18 años o más para postularte. Revisa tu fecha de nacimiento.', accion: { etiqueta: 'Corregir fecha de nacimiento', a: 'ir-fecha' } }

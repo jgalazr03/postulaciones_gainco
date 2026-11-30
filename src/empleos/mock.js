@@ -43,6 +43,7 @@ const CATALOGO = [
   { clave: 'SOLICITUD_ELABORADA', etiqueta: 'Solicitud de empleo llena', obligatorio: true, partes: 2 },
   { clave: 'INE', etiqueta: 'INE', obligatorio: false, partes: 2 },
   { clave: 'CURP', etiqueta: 'CURP', obligatorio: false, partes: 1 },
+  { clave: 'CONSTANCIA_SITUACION_FISCAL', etiqueta: 'Constancia de situación fiscal', obligatorio: false, partes: 1 },
   { clave: 'COMPROBANTE_DOMICILIO', etiqueta: 'Comprobante de domicilio', obligatorio: false, partes: 1 },
   { clave: 'NSS', etiqueta: 'Número de Seguro Social', obligatorio: false, partes: 1 },
   { clave: 'ACTA_NACIMIENTO', etiqueta: 'Acta de nacimiento', obligatorio: false, partes: 1 },
@@ -97,8 +98,8 @@ function vista(p) {
       const a = p.archivos[`${c.clave}:${n}`]
       partes.push({ parte: n, subido: !!a, es_pdf: !!(a && a.pdf) })
     }
-    const conPdf = partes.some((x) => x.subido && x.es_pdf)
-    const completo = partes.every((x) => x.subido) || (c.partes === 2 && conPdf)
+    // Sólo un PDF en la parte 1 completa un documento de dos partes (servidor R-H7).
+    const completo = partes.every((x) => x.subido) || (c.partes === 2 && partes[0].subido && partes[0].es_pdf)
     const requeridas = c.partes === 2 && partes[0].subido && partes[0].es_pdf ? 1 : c.partes
     return { clave: c.clave, etiqueta: c.etiqueta, obligatorio: c.obligatorio, partes_requeridas: requeridas, completo, partes }
   })
