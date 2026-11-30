@@ -29,7 +29,16 @@ for (const [ruta, url] of Object.entries(archivos)) {
 // Cuando la vacante no trae `icono`, se deduce del puesto (sin tildes ni mayúsculas).
 const PALABRAS = [
   ['sold', 'soldador'],
+  // De lo más específico a lo más general: «electromecánico» y «electrónico» antes
+  // que «eléctrico»; «supervisor de seguridad» antes que «supervisor».
+  ['electromec', 'electromecanico'],
+  ['electron', 'electronico'],
   ['electr', 'electrico'],
+  ['seguridad', 'supervisor_seguridad'],
+  ['dibuj', 'dibujante'],
+  ['automat', 'automatizacion'],
+  ['practic', 'practicante'],
+  ['administr', 'administrativo'],
   ['mecan', 'mecanico'],
   ['paile', 'pailero'],
   ['supervis', 'supervisor'],

@@ -1,0 +1,28 @@
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">
+  <title>Microchip</title>
+  <g fill="#004979">
+    <g id="pins">
+      <rect x="336" y="208" width="48" height="128" rx="12" />
+      <rect x="412" y="208" width="48" height="128" rx="12" />
+      <rect x="488" y="208" width="48" height="128" rx="12" />
+      <rect x="564" y="208" width="48" height="128" rx="12" />
+      <rect x="640" y="208" width="48" height="128" rx="12" />
+      <rect x="336" y="688" width="48" height="128" rx="12" />
+      <rect x="412" y="688" width="48" height="128" rx="12" />
+      <rect x="488" y="688" width="48" height="128" rx="12" />
+      <rect x="564" y="688" width="48" height="128" rx="12" />
+      <rect x="640" y="688" width="48" height="128" rx="12" />
+      <rect x="208" y="336" width="128" height="48" rx="12" />
+      <rect x="208" y="412" width="128" height="48" rx="12" />
+      <rect x="208" y="488" width="128" height="48" rx="12" />
+      <rect x="208" y="564" width="128" height="48" rx="12" />
+      <rect x="208" y="640" width="128" height="48" rx="12" />
+      <rect x="688" y="336" width="128" height="48" rx="12" />
+      <rect x="688" y="412" width="128" height="48" rx="12" />
+      <rect x="688" y="488" width="128" height="48" rx="12" />
+      <rect x="688" y="564" width="128" height="48" rx="12" />
+      <rect x="688" y="640" width="128" height="48" rx="12" />
+    </g>
+    <path id="chip-body" fill-rule="evenodd" d="M344 288H680Q736 288 736 344V680Q736 736 680 736H344Q288 736 288 680V344Q288 288 344 288ZM432 400Q400 400 400 432V592Q400 624 432 624H592Q624 624 624 592V432Q624 400 592 400ZM378 356A22 22 0 1 0 334 356A22 22 0 1 0 378 356Z" />
+  </g>
+</svg>

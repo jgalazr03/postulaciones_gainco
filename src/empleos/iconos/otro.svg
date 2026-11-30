@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#004979"><circle cx="24" cy="15" r="9"/><path d="M6 44c0-10 8-16 18-16s18 6 18 16z"/></svg>
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">
+  <g fill="#004979" transform="translate(70 40) scale(.86)">
+    <g id="person">
+      <ellipse cx="398" cy="292" rx="209" ry="211" />
+      <path fill-rule="evenodd" d="M300 507C160 519 48 620 48 752V830C48 883 79 917 132 917H651C695 917 730 891 744 853L744 718C744 608 644 526 501 507C475 552 442 575 400 575C357 575 324 551 300 507ZM895 678A201 201 0 1 0 493 678A201 201 0 1 0 895 678Z" />
+    </g>
+    <g id="magnifying-glass">
+      <path fill-rule="evenodd" d="M694 493A183 183 0 1 1 694 859A183 183 0 1 1 694 493ZM694 557A121 121 0 1 0 694 799A121 121 0 1 0 694 557Z" />
+      <path d="M786 817L831 772L960 886C982 906 985 938 965 959C945 980 913 978 892 958Z" />
+    </g>
+  </g>
+</svg>
