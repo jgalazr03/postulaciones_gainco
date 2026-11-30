@@ -3,20 +3,27 @@
 
 const CLAVE_TOKEN = 'gainco_empleos_token_v1'
 const CLAVE_BORRADOR = 'gainco_empleos_borrador_v1'
+const CLAVE_CAMARA = 'gainco_empleos_camara_v1'
 
-function lee(clave) {
+// El borrador vive en el teléfono, que en planta se presta: a los 30 días se borra solo.
+// `Date.now()` aquí es estado local de interfaz, no un timestamp de negocio.
+const CADUCIDAD_BORRADOR = 30 * 24 * 60 * 60 * 1000
+// Marca de «abrí la cámara»: sólo cuenta si la página se recargó poco después.
+const VIGENCIA_CAMARA = 30 * 60 * 1000
+
+function lee(clave, almacen = 'localStorage') {
   try {
-    const v = window.localStorage.getItem(clave)
+    const v = window[almacen].getItem(clave)
     return v ? JSON.parse(v) : null
   } catch {
     return null
   }
 }
 
-function escribe(clave, valor) {
+function escribe(clave, valor, almacen = 'localStorage') {
   try {
-    if (valor === null || valor === undefined) window.localStorage.removeItem(clave)
-    else window.localStorage.setItem(clave, JSON.stringify(valor))
+    if (valor === null || valor === undefined) window[almacen].removeItem(clave)
+    else window[almacen].setItem(clave, JSON.stringify(valor))
   } catch {
     /* sin almacenamiento: se sigue sin guardar */
   }
@@ -34,8 +41,35 @@ export const token = {
 export const borrador = {
   leer: () => {
     const b = lee(CLAVE_BORRADOR)
-    return b && typeof b === 'object' ? b : null
+    if (!b || typeof b !== 'object') return null
+    const ahora = Date.now()
+    if (typeof b.guardadoEl !== 'number') {
+      // Borrador de antes de la caducidad: empieza a contar desde hoy.
+      b.guardadoEl = ahora
+      escribe(CLAVE_BORRADOR, b)
+    } else if (ahora - b.guardadoEl > CADUCIDAD_BORRADOR) {
+      escribe(CLAVE_BORRADOR, null)
+      return null
+    }
+    return b
   },
-  guardar: (b) => escribe(CLAVE_BORRADOR, b),
+  guardar: (b) => escribe(CLAVE_BORRADOR, { ...b, guardadoEl: Date.now() }),
   borrar: () => escribe(CLAVE_BORRADOR, null),
+}
+
+// Qué documento se estaba subiendo cuando se abrió el selector (cámara). Si Android cierra la
+// pestaña al abrir la cámara, al recargar se sabe a qué vista volver y qué decir junto al
+// documento. sessionStorage: sobrevive a que Chrome descarte la pestaña, no a cerrarla.
+export const camara = {
+  leer: () => {
+    const c = lee(CLAVE_CAMARA, 'sessionStorage')
+    if (!c || typeof c !== 'object' || typeof c.t !== 'number') return null
+    if (Date.now() - c.t > VIGENCIA_CAMARA) {
+      escribe(CLAVE_CAMARA, null, 'sessionStorage')
+      return null
+    }
+    return c
+  },
+  guardar: (c) => escribe(CLAVE_CAMARA, { ...c, t: Date.now() }, 'sessionStorage'),
+  borrar: () => escribe(CLAVE_CAMARA, null, 'sessionStorage'),
 }

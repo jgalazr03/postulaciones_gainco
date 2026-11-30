@@ -29,12 +29,28 @@ export function pesos(n) {
 export const PERIODO = { semana: 'a la semana', quincena: 'a la quincena', mes: 'al mes' }
 export const EN_PERIODO = { semana: 'en la semana', quincena: 'en la quincena', mes: 'en el mes' }
 
-/** Deja sólo 10 dígitos: quita espacios, guiones y el +52 / +521 si lo pegaron. */
+/**
+ * Deja sólo 10 dígitos: quita espacios, guiones, el +52 / +521 si lo pegaron y los prefijos
+ * de marcación viejos (044, 045, 01, 1) que mucha gente sigue escribiendo. Sólo se quita el
+ * prefijo cuando sobran exactamente esos dígitos.
+ */
 export function limpiaTelefono(valor) {
   let d = String(valor || '').replace(/\D/g, '')
-  if (d.length === 13 && d.startsWith('521')) d = d.slice(3)
-  else if (d.length === 12 && d.startsWith('52')) d = d.slice(2)
+  if (d.length === 13 && (d.startsWith('521') || d.startsWith('044') || d.startsWith('045'))) d = d.slice(3)
+  else if (d.length === 12 && (d.startsWith('52') || d.startsWith('01'))) d = d.slice(2)
+  else if (d.length === 11 && d.startsWith('1')) d = d.slice(1)
   return d
+}
+
+/**
+ * Lo mismo que rechazaría el servidor (libphonenumber, celular de México): 10 dígitos y sin
+ * 0 ni 1 al frente (ninguna clave de larga distancia empieza así). Devuelve el mensaje o null.
+ */
+export function problemaTelefono(valor) {
+  const t = limpiaTelefono(valor)
+  if (t.length !== 10) return 'Escribe tu teléfono de 10 dígitos.'
+  if (/^[01]/.test(t)) return 'Revisa tu número: un celular de México no empieza con 0 ni con 1.'
+  return null
 }
 
 export function telefonoBonito(d) {

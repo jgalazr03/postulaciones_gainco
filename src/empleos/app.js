@@ -1,21 +1,24 @@
 // Empleos GAINCO · página pública de postulación.
 //
 // Fuente de verdad de pantallas, orden y textos: el prototipo aprobado por el dueño
-// (Suite/.agent-workspace/empleos-publico/PROTOTIPO.html), con los cambios del contrato:
-// la casilla del aviso va en el PRIMER paso, «No veo mi puesto» pide ciudad, la lista de
-// documentos se pinta desde lo que devuelve el servidor.
+// (Suite/.agent-workspace/empleos-publico/PROTOTIPO.html), con los cambios del contrato
+// (CONTRATO.md) y de la revisión de UX (REVISION-UX.md §3, ARREGLOS-CONTRATO.md): la casilla
+// del aviso va en el paso del nombre, «No veo mi puesto» tiene un paso propio para puesto y
+// ciudad, la lista de documentos se pinta desde lo que devuelve el servidor.
 //
 // Navegación: cada pantalla y cada paso es una entrada del historial (misma URL, estado
 // en `history.state`), así que el gesto atrás de Android retrocede un paso y no saca del
-// sitio. `pinta()` es la ÚNICA que decide qué se ve, a partir de `S`.
+// sitio. `pinta()` es la ÚNICA que decide qué se ve, a partir de `S`; si la vista que
+// pinta no es la de la entrada (p. ej. se pidió documentos sin postulación), corrige la
+// entrada con `replaceState`. Las entradas de una carga anterior de la página no se aceptan.
 
 import { api } from './api.js'
-import { token as tokenGuardado, borrador } from './almacen.js'
-import { preparaArchivo } from './archivos.js'
+import { token as tokenGuardado, borrador, camara } from './almacen.js'
+import { preparaArchivo, esPdf } from './archivos.js'
 import { iconoDePuesto } from './iconos/index.js'
 import { ISOTIPO, UI, DIBUJOS } from './ui-iconos.js'
 import {
-  esc, fechaLarga, pesos, PERIODO, EN_PERIODO, limpiaTelefono, telefonoBonito,
+  esc, fechaLarga, pesos, PERIODO, EN_PERIODO, limpiaTelefono, telefonoBonito, problemaTelefono,
   fechaValida, fechaIso, edadAproximada, MESES, turnoTexto,
 } from './formato.js'
 
@@ -27,15 +30,30 @@ const TIEMPOS = [
   ['3_mas', 'Más de 3 años'],
 ]
 const EXPERIENCIA = [['sin_experiencia', 'No tengo experiencia'], ...TIEMPOS]
-const PASOS = ['nombre', 'telefono', 'nacimiento', 'empresas', 'experiencia', 'documentos', 'enviar']
-const P_EXPERIENCIA = PASOS.indexOf('experiencia')
-const P_DOCUMENTOS = PASOS.indexOf('documentos')
+// Con vacante son 7 pasos; «No veo mi puesto» agrega el de puesto y ciudad al principio
+// (un tema por pantalla) y son 8. El contador «Paso N de M» sale de esta lista.
+const PASOS_VACANTE = ['nombre', 'telefono', 'nacimiento', 'empresas', 'experiencia', 'documentos', 'enviar']
+const PASOS_LIBRE = ['puesto', ...PASOS_VACANTE]
+const listaPasos = (vacId) => (vacId ? PASOS_VACANTE : PASOS_LIBRE)
+const pasos = () => listaPasos(S.vacId)
+const P = (nombre) => pasos().indexOf(nombre)
+// Topes del servidor (`empleos.schema.js`): el sitio no deja escribir más.
+const MAX = { nombre: 200, puesto: 120, empresa: 120, empresas: 10, expTexto: 2000 }
 const OFRECE = [
   ['calendario', 'Pago semanal'],
   ['dinero', 'Sin semana de fondo'],
   ['escudo', 'Prestaciones de ley'],
   ['camion', 'Bono de transporte'],
 ]
+// Id de esta carga de la página: una entrada del historial de otra carga no se acepta.
+const CARGA = Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
+
+const T = {
+  porSeguridad: 'Por seguridad, vuelve a entrar con tu teléfono y tu fecha de nacimiento.',
+  camara: 'Tu teléfono cerró la página al abrir la cámara y la foto no llegó. Prueba con «Galería»: toma la foto con la cámara normal y luego elígela.',
+  lenta: 'La señal está lenta. Seguimos subiendo…',
+  solicitudFalta: 'Sube tu solicitud de empleo: los dos lados o un PDF.',
+}
 
 const datosVacios = () => ({
   puestoLibre: '', ciudad: '', nombre: '', acepto: false, tel: '',
@@ -50,32 +68,48 @@ const S = {
   idx: 0,
   hoja: false,
   vacantes: [],
+  vacantesListas: false,
   abiertas: true,
   avisoVersion: '2026-11-30',
   caido: false,
+  errCarga: null,
   d: datosVacios(),
   token: tokenGuardado.leer(),
+  tokenPropio: false, // el token es de quien está usando la página (lo creó o lo confirmó aquí)
+  quienOk: false, // ya contestó «¿Eres …?» (o acaba de entrar con sus datos)
+  quien: null, // { nombre, origen: 'borrador' | 'token' }
   post: null, // forma del GET /postulaciones/:token
   cargandoPost: false,
   errPost: null,
-  err: null, // { texto, campo?, accion?: { etiqueta, a } }
+  err: null, // { texto, campo?, red?, accion?: { etiqueta, a, paso? } }
   ocupado: false,
   honeypot: '',
-  subidas: {}, // 'CLAVE:parte' → { estado: 'preparando'|'subiendo'|'error', pct, msg, prep }
+  subidas: {}, // 'CLAVE:parte' → { estado: 'preparando'|'subiendo'|'error', pct, msg, prep, pdf, lenta }
   enviada: false,
+  dActivo: false, // S.d es el borrador de quien usa la página (no uno vacío por cargar)
+  avisoSegundo: false, // el alta cayó en una postulación ya enviada (un puesto por teléfono)
+  pausaEnCaptura: false,
+  corrige: null, // { paso, volver, cuerpo, roto } — corrigiendo un dato desde «Revisa» o desde un error
+  alLlegar: null, // qué hacer al llegar a la entrada del historial pedida con history.go
+  focoDoc: null, // parte de documento que tocó por última vez (para devolverle el foco)
 }
 
 const app = document.getElementById('app')
 const archivoInput = document.getElementById('archivo')
 const anuncio = document.getElementById('anuncio')
 let pendienteSubida = null
+let camInicial = null // marca de «abrí la cámara» leída al arrancar (luego se borra)
 
 const vacante = () => S.vacantes.find((v) => v.id === S.vacId) || null
 const nombreVacante = (v) => v.titulo || v.puesto
 const puestoTexto = () => {
   const v = vacante()
-  return v ? nombreVacante(v) : S.d.puestoLibre || 'el puesto'
+  const t = v ? nombreVacante(v) : S.d.puestoLibre.trim()
+  if (!t) return 'el puesto'
+  // A media oración va en minúscula («como soldador pailero»), salvo siglas («CNC»).
+  return /^[A-ZÁÉÍÓÚÑ][a-záéíóúñü]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t
 }
+const primerNombre = (n) => String(n || '').trim().split(/\s+/)[0] || ''
 // El sueldo se publica SIEMPRE como aproximado y atado a la semana completa (decisión del dueño,
 // 2026-11-30): ni «desde» ni cifra cerrada, que se leen como promesa de un mínimo. `sueldo_desde`
 // del servidor ya no cambia el texto.
@@ -86,7 +120,7 @@ const lugar = (v, extra) => [v.planta, v.ciudad, extra].filter(Boolean).join(' �
 // ======================= Historial =======================
 
 function estadoActual() {
-  return { gx: 1, v: S.v, vacId: S.vacId, paso: S.paso, idx: S.idx, hoja: S.hoja }
+  return { gx: 1, carga: CARGA, v: S.v, vacId: S.vacId, paso: S.paso, idx: S.idx, hoja: S.hoja }
 }
 
 function ir(v, extra = {}) {
@@ -115,16 +149,55 @@ function irInicio() {
   else reemplaza('inicio')
 }
 
+// Va a otra entrada YA existente del historial (hacia atrás o hacia adelante) y, al llegar,
+// corre `alLlegar` en lugar de pintar. Si el camino hacia adelante ya no existe (se abrió la
+// hoja del aviso, que apila una entrada), se apila la entrada destino.
+function vuelveA(paso, alLlegar = null, roto = false) {
+  const n = paso - S.paso
+  if (!n) {
+    if (alLlegar) alLlegar()
+    else pinta(true)
+    return
+  }
+  if (n > 0 && roto) {
+    if (alLlegar) alLlegar()
+    else ir('paso', { paso })
+    return
+  }
+  S.alLlegar = alLlegar
+  history.go(n)
+}
+
 window.addEventListener('popstate', (e) => {
   const st = e.state
-  if (!st || !st.gx) {
-    reemplaza('inicio', { idx: 0 })
+  if (!st || !st.gx || st.carga !== CARGA) {
+    // Entrada de una carga anterior (o ajena): se trata como el inicio y se sigue hacia atrás,
+    // para que «atrás» desde el inicio salga del sitio en vez de revivir pasos viejos.
+    cierraHoja(false)
+    reemplaza(S.abiertas ? 'inicio' : 'pausa', { idx: 0, vacId: null, corrige: null })
+    if (st && st.gx) history.back()
+    return
+  }
+  // Abrir o cerrar la hoja del aviso no repinta la pantalla de abajo (no salta el scroll).
+  const misma = st.v === S.v && st.paso === S.paso && st.vacId === S.vacId
+  if (misma && S.hoja && !st.hoja) {
+    S.hoja = false
+    cierraHoja(true)
+    return
+  }
+  if (misma && !S.hoja && st.hoja) {
+    S.hoja = true
+    abreHoja()
     return
   }
   guarda()
   Object.assign(S, { v: st.v, vacId: st.vacId, paso: st.paso, idx: st.idx, hoja: !!st.hoja, err: null, ocupado: false })
+  if (S.corrige && !(st.v === 'paso' && st.paso === S.corrige.paso)) S.corrige = null
   persiste()
-  pinta(!st.hoja)
+  const cb = S.alLlegar
+  S.alLlegar = null
+  if (cb) cb()
+  else pinta(!st.hoja)
 })
 
 // ======================= Borrador =======================
@@ -133,8 +206,13 @@ function persiste() {
   if (S.enviada) return
   const enFlujo = S.v === 'paso'
   const b = borrador.leer()
-  if (!enFlujo && !b) return
-  borrador.guardar({ d: S.d, vacId: S.vacId, paso: enFlujo ? S.paso : b ? b.paso : 0, v: enFlujo ? 'paso' : b ? b.v : 'paso' })
+  // Fuera del formulario sólo se reescribe el borrador si S.d ya es el de quien lo llena: en
+  // «¿Eres …?» o cargando, S.d todavía está vacío y pisaría lo guardado.
+  if (!enFlujo && (!b || !S.dActivo)) return
+  if (enFlujo) S.dActivo = true
+  const paso = enFlujo ? S.paso : b ? b.paso : 0
+  const pasoNombre = enFlujo ? pasos()[S.paso] : b ? b.pasoNombre : undefined
+  borrador.guardar({ d: S.d, vacId: S.vacId, paso, pasoNombre, v: enFlujo ? 'paso' : b ? b.v : 'paso' })
 }
 
 let reloj = null
@@ -160,6 +238,19 @@ function guarda() {
   if (g('f-exp-t')) d.expTexto = g('f-exp-t').value
 }
 
+// Paso guardado → índice de la lista de pasos de ese borrador. Los borradores de antes del
+// paso propio de «No veo mi puesto» guardaban sólo el número: ahí todo se corre uno.
+function pasoDeBorrador(b) {
+  const lista = listaPasos(b.vacId)
+  let i
+  if (b.pasoNombre && lista.includes(b.pasoNombre)) i = lista.indexOf(b.pasoNombre)
+  else {
+    i = Number(b.paso) || 0
+    if (!b.vacId && i > 0) i += 1
+  }
+  return Math.max(0, Math.min(i, lista.length - 1))
+}
+
 // ======================= Piezas =======================
 
 function barra(titulo) {
@@ -171,10 +262,20 @@ function barra(titulo) {
     <div class="titulo">${esc(titulo)}</div></header>`
 }
 
-function errorHtml() {
+// Campos de texto: su error va pegado al campo (`error-text` de M3), no abajo.
+const CAMPOS_TEXTO = { puesto: 'f-puesto', nombre: 'f-nombre', tel: 'f-tel', emp: 'f-emp', expTexto: 'f-exp-t' }
+const errEnCampo = () => {
+  if (!S.err || !S.err.campo) return null
+  if (S.v === 'regreso') return S.err.campo === 'tel' ? document.getElementById('r-tel') : null
+  return CAMPOS_TEXTO[S.err.campo] ? document.getElementById(CAMPOS_TEXTO[S.err.campo]) : null
+}
+
+function errorHtml(campoEnPantalla) {
   if (!S.err) return ''
-  const boton = S.err.accion
-    ? `<md-text-button data-a="${esc(S.err.accion.a)}">${esc(S.err.accion.etiqueta)}</md-text-button>`
+  if (campoEnPantalla) return ''
+  const a = S.err.accion
+  const boton = a
+    ? `<md-text-button data-a="${esc(a.a)}" ${a.paso ? `data-paso="${esc(a.paso)}"` : ''}>${esc(a.etiqueta)}</md-text-button>`
     : ''
   return `<div class="error" role="alert" id="error"><div class="linea">${UI.alerta}<span>${esc(S.err.texto)}</span></div>${boton}</div>`
 }
@@ -201,27 +302,43 @@ function icono(v, grande) {
   return `<span class="icono ${grande ? 'grande' : ''}"><img src="${url}" alt="" width="46" height="46"></span>`
 }
 
-const opcionesDia = (sel) =>
-  Array.from({ length: 31 }, (_, i) => `<md-select-option value="${i + 1}" ${String(sel) === String(i + 1) ? 'selected' : ''}><div slot="headline">${i + 1}</div></md-select-option>`).join('')
-const opcionesMes = (sel) =>
-  MESES.map((m, i) => `<md-select-option value="${i + 1}" ${String(sel) === String(i + 1) ? 'selected' : ''}><div slot="headline">${m[0].toUpperCase() + m.slice(1)}</div></md-select-option>`).join('')
-function opcionesAnio(sel) {
-  const hoy = new Date().getFullYear() // sólo para la lista de opciones
-  return Array.from({ length: 60 }, (_, i) => hoy - 16 - i)
-    .map((a) => `<md-select-option value="${a}" ${String(sel) === String(a) ? 'selected' : ''}><div slot="headline">${a}</div></md-select-option>`)
-    .join('')
+// Las opciones de la fecha (31 + 12 + 60) se crean al tocar cada lista, no al pintar el paso:
+// en un teléfono de gama baja construirlas todas juntas pasaba de 200 ms. Mientras tanto sólo
+// existe la opción elegida, que es lo que el campo muestra.
+const OPCIONES_FECHA = {
+  dia: () => Array.from({ length: 31 }, (_, i) => [String(i + 1), String(i + 1)]),
+  mes: () => MESES.map((m, i) => [String(i + 1), m[0].toUpperCase() + m.slice(1)]),
+  anio: () => {
+    const hoy = new Date().getFullYear() // sólo para la lista de opciones
+    return Array.from({ length: 60 }, (_, i) => String(hoy - 16 - i)).map((a) => [a, a])
+  },
 }
+const opcionHtml = ([valor, texto], sel) =>
+  `<md-select-option value="${valor}" ${String(sel) === valor ? 'selected' : ''}><div slot="headline">${texto}</div></md-select-option>`
+
+function opcionesFecha(tipo, sel, todas) {
+  const lista = OPCIONES_FECHA[tipo]()
+  return (todas ? lista : lista.filter((o) => String(sel) === o[0])).map((o) => opcionHtml(o, sel)).join('')
+}
+
+function llenaOpciones(select) {
+  const tipo = select.dataset.lazy
+  if (!tipo) return
+  delete select.dataset.lazy
+  select.innerHTML = opcionesFecha(tipo, select.value, true)
+}
+
 function campoFecha(pre, d, errCampo) {
   const e = (c) => (errCampo === 'fecha' && !d[c] ? 'error' : '')
   return `<div class="fecha">
-    <md-outlined-select id="${pre}-dia" label="Día" ${e('dia')}>${opcionesDia(d.dia)}</md-outlined-select>
-    <md-outlined-select id="${pre}-mes" label="Mes" ${e('mes')}>${opcionesMes(d.mes)}</md-outlined-select>
-    <md-outlined-select id="${pre}-anio" class="anio" label="Año" ${e('anio')}>${opcionesAnio(d.anio)}</md-outlined-select>
+    <md-outlined-select id="${pre}-dia" data-lazy="dia" label="Día" ${e('dia')}>${opcionesFecha('dia', d.dia)}</md-outlined-select>
+    <md-outlined-select id="${pre}-mes" data-lazy="mes" label="Mes" ${e('mes')}>${opcionesFecha('mes', d.mes)}</md-outlined-select>
+    <md-outlined-select id="${pre}-anio" data-lazy="anio" class="anio" label="Año" ${e('anio')}>${opcionesFecha('anio', d.anio)}</md-outlined-select>
   </div>`
 }
 
-function opcionesRadio(nombre, opciones, elegida) {
-  return `<div class="opciones" role="radiogroup">${opciones
+function opcionesRadio(nombre, opciones, elegida, etiquetadoPor, invalido) {
+  return `<div class="opciones ${invalido ? 'error' : ''}" role="radiogroup" aria-labelledby="${etiquetadoPor}" ${invalido ? 'aria-invalid="true"' : ''}>${opciones
     .map(([valor, texto]) => {
       const id = `r-${nombre}-${valor}`
       const si = elegida === valor
@@ -229,6 +346,12 @@ function opcionesRadio(nombre, opciones, elegida) {
         <md-radio id="${id}" name="${nombre}" value="${esc(valor)}" ${si ? 'checked' : ''}></md-radio><span>${esc(texto)}</span></label>`
     })
     .join('')}</div>`
+}
+
+// Atributos de error de un campo de texto: rojo y el mensaje pegado debajo (M3 `error-text`).
+function errAttr(campo) {
+  if (!S.err || S.err.campo !== campo) return ''
+  return `error error-text="${esc(S.err.texto)}"`
 }
 
 // ======================= Documentos =======================
@@ -272,6 +395,9 @@ function filaParte(doc, parte, grande) {
   const s = S.subidas[k]
   const nombre = nombreParte(doc, parte)
   const titulo = nombre || doc.etiqueta
+  // Nombre completo para el lector de pantalla: «INE, lado de enfrente».
+  const quien = nombre ? `${doc.etiqueta}, ${nombre[0].toLowerCase()}${nombre.slice(1)}` : doc.etiqueta
+  const datos = `data-k="${esc(k)}" data-clave="${esc(doc.clave)}" data-parte="${parte.parte}"`
   let estado = `<span class="estado">${UI.doc}</span>`
   let detalle = parte.subido ? `<small class="ok">Subido</small>` : `<small>${nombre ? 'Falta' : esc(ayudaDoc(doc))}</small>`
   let boton = ''
@@ -279,23 +405,23 @@ function filaParte(doc, parte, grande) {
   if (parte.subido) estado = `<span class="estado si">${UI.ok}</span>`
 
   if (s && s.estado !== 'error') {
-    const t = s.estado === 'preparando' ? 'Preparando la foto…' : `Subiendo… ${Math.round((s.pct || 0) * 100)}%`
+    const t = s.estado === 'preparando' ? (s.pdf ? 'Preparando…' : 'Preparando la foto…') : s.lenta ? T.lenta : `Subiendo… ${Math.round((s.pct || 0) * 100)}%`
     detalle = `<small data-texto-subida="${esc(k)}">${t}</small>`
-    extra = `<md-linear-progress data-progreso="${esc(k)}" aria-label="Subiendo ${esc(titulo)}" ${s.estado === 'preparando' ? 'indeterminate' : `value="${s.pct || 0}"`}></md-linear-progress>`
+    extra = `<md-linear-progress data-progreso="${esc(k)}" aria-label="Subiendo ${esc(quien)}" ${s.estado === 'preparando' ? 'indeterminate' : `value="${s.pct || 0}"`}></md-linear-progress>`
   } else if (s && s.estado === 'error') {
     estado = `<span class="estado mal">${UI.alerta}</span>`
     detalle = `<small class="mal" role="alert">${esc(s.msg)}</small>`
     boton = s.prep
-      ? `<md-filled-tonal-button class="chico" data-a="reintentar" data-k="${esc(k)}">Reintentar</md-filled-tonal-button>`
-      : `<md-filled-tonal-button class="chico" data-a="subir" data-clave="${esc(doc.clave)}" data-parte="${parte.parte}">Elegir otro</md-filled-tonal-button>`
+      ? `<md-filled-tonal-button class="chico" data-a="reintentar" ${datos} aria-label="Reintentar ${esc(quien)}">Reintentar</md-filled-tonal-button>`
+      : `<md-filled-tonal-button class="chico" data-a="subir" ${datos} aria-label="Elegir otro archivo: ${esc(quien)}">Elegir otro</md-filled-tonal-button>`
   } else if (parte.subido) {
-    boton = `<md-filled-tonal-button class="chico" data-a="subir" data-clave="${esc(doc.clave)}" data-parte="${parte.parte}" aria-label="Cambiar ${esc(titulo)}">Cambiar</md-filled-tonal-button>`
+    boton = `<md-filled-tonal-button class="chico" data-a="subir" ${datos} aria-label="Cambiar ${esc(quien)}">Cambiar</md-filled-tonal-button>`
   } else if (!grande) {
-    boton = `<md-filled-tonal-button class="chico" data-a="subir" data-clave="${esc(doc.clave)}" data-parte="${parte.parte}" aria-label="Subir ${esc(titulo)}">Subir</md-filled-tonal-button>`
+    boton = `<md-filled-tonal-button class="chico" data-a="subir" ${datos} aria-label="Subir ${esc(quien)}">Subir</md-filled-tonal-button>`
   }
   const principal =
     grande && !parte.subido && !s
-      ? `<md-filled-button class="ancho" data-a="subir" data-clave="${esc(doc.clave)}" data-parte="${parte.parte}">${UI.camara.replace('<svg', '<svg slot="icon"')}Tomar foto del ${esc((nombre || 'documento').toLowerCase())}</md-filled-button>`
+      ? `<md-filled-button class="ancho" data-a="subir" ${datos} aria-label="Tomar foto: ${esc(quien)}">${UI.camara.replace('<svg', '<svg slot="icon"')}Tomar foto del ${esc((nombre || 'documento').toLowerCase())}</md-filled-button>`
       : ''
   return `<div class="parte"><div class="fila">${estado}<div class="n">${esc(titulo)}${detalle}</div>${boton}</div>${extra}${principal}</div>`
 }
@@ -316,12 +442,40 @@ function listaDocs() {
   if (!S.post) return ''
   const sol = solicitud()
   const otros = S.post.documentos.filter((x) => x !== sol)
-  return `${sol ? tarjetaDoc(sol, true) : ''}
+  // Bajo la solicitud: qué es y, mientras falte, que lo hecho ya quedó guardado
+  // (textos aprobados por el dueño, ARREGLOS-CONTRATO.md §3).
+  const ayudaSol = sol
+    ? `<p class="ayuda">Es la hoja de solicitud de empleo que venden en las papelerías. Llénala a mano y tómale foto.</p>
+      ${!sol.completo ? `<p class="nota">¿No la tienes a la mano? Ya guardamos tus datos. Cuando la tengas, entra a esta página y toca «Ya me postulé».</p>` : ''}`
+    : ''
+  return `${sol ? tarjetaDoc(sol, true) + ayudaSol : ''}
     ${otros.length ? `<h2>Otros documentos</h2><p class="sub">Sube los que tengas a la mano. Los demás, después.</p>` : ''}
     ${otros.map((x) => tarjetaDoc(x, false)).join('')}`
 }
 
 // ======================= Vistas =======================
+
+const botonWhatsapp = (clase = 'md-filled-button class="whatsapp ancho"') => {
+  if (!CONTACTO) return ''
+  const tag = clase.split(' ')[0]
+  return `<${clase} href="https://wa.me/${CONTACTO.replace(/\D/g, '')}" target="_blank" rel="noopener">${UI.whatsapp.replace('<svg', '<svg slot="icon"')}Escríbenos por WhatsApp</${tag}>`
+}
+
+function tarjetasVacantes() {
+  if (!S.vacantesListas) {
+    return `<div class="cargando chico"><md-circular-progress indeterminate aria-label="Cargando"></md-circular-progress><p>Cargando vacantes…</p></div>`
+  }
+  const tarjetas = S.vacantes
+    .map(
+      (v) => `<button type="button" class="tarjeta" data-a="ver" data-id="${esc(v.id)}"><md-ripple></md-ripple>${icono(v)}
+      <span class="cuerpo"><span class="puesto">${esc(nombreVacante(v))}</span><span class="lugar">${esc(lugar(v, turnoTexto(v.turno)))}</span></span>
+      <span class="flecha">${UI.siguiente}</span>
+      ${v.sueldo_semanal_neto != null ? `<span class="pago">${sueldoTexto(v)}</span>` : ''}</button>`,
+    )
+    .join('')
+  return `${S.vacantes.length ? tarjetas : `<p class="nota">Hoy no hay vacantes publicadas. Déjanos tus datos y te llamamos cuando haya una.</p>`}
+    <button type="button" class="tarjeta" data-a="libre"><md-ripple></md-ripple>${icono(null)}<span class="cuerpo"><span class="puesto">No veo mi puesto</span><span class="lugar">Déjanos tus datos y te llamamos cuando haya uno.</span></span><span class="flecha">${UI.siguiente}</span></button>`
+}
 
 const V = {
   cargando: () => ({
@@ -329,51 +483,46 @@ const V = {
   }),
 
   pausa: () => {
-    const wa = CONTACTO
-      ? `<md-filled-button class="whatsapp ancho" href="https://wa.me/${CONTACTO.replace(/\D/g, '')}" target="_blank" rel="noopener">${UI.whatsapp.replace('<svg', '<svg slot="icon"')}Escríbenos por WhatsApp</md-filled-button>`
-      : ''
+    const wa = botonWhatsapp()
     if (S.caido) {
+      const reintento = S.ocupado
+        ? `<md-filled-button disabled><md-circular-progress slot="icon" indeterminate aria-label="Cargando"></md-circular-progress>Intentar de nuevo</md-filled-button>`
+        : `<md-filled-button data-a="recargar">${UI.reintentar.replace('<svg', '<svg slot="icon"')}Intentar de nuevo</md-filled-button>`
       return {
         html: `${barra()}<main class="contenido centro">
-          <img class="logo-pausa" src="/logo-gainco-color.svg" alt="GAINCO">
+          <img class="logo-pausa" src="/logo-gainco-color.svg" alt="GAINCO" width="180" height="39">
           <span class="circulo">${UI.alerta}</span>
           <h1 tabindex="-1">No pudimos cargar las vacantes</h1>
           <p class="sub">Puede ser la señal de tu teléfono o una falla de nuestro lado. Lo que ya hayas escrito no se pierde.</p>
           ${CONTACTO ? `<p class="sub">Si sigue sin abrir, escríbenos y te ayudamos.</p>` : ''}
+          ${errorHtml()}
         </main>
-        <div class="pie"><md-filled-button data-a="recargar">${UI.reintentar.replace('<svg', '<svg slot="icon"')}Intentar de nuevo</md-filled-button>${wa ? wa.replace('md-filled-button class="whatsapp ancho"', 'md-filled-tonal-button class="ancho"').replace('</md-filled-button>', '</md-filled-tonal-button>') : ''}</div>`,
+        <div class="pie">${reintento}${botonWhatsapp('md-filled-tonal-button class="ancho"')}</div>`,
       }
     }
+    // «Ya me postulé» sólo si hay algo a qué entrar: quien apenas iba llenando no tiene postulación.
+    const yaMePostule = !S.pausaEnCaptura || S.token ? `<md-filled-tonal-button data-a="regreso">Ya me postulé: subir documentos</md-filled-tonal-button>` : ''
     return {
       html: `${barra()}<main class="contenido centro">
-        <img class="logo-pausa" src="/logo-gainco-color.svg" alt="GAINCO">
+        <img class="logo-pausa" src="/logo-gainco-color.svg" alt="GAINCO" width="180" height="39">
         <span class="circulo">${UI.reloj}</span>
         <h1 tabindex="-1">Por el momento no estamos recibiendo postulaciones</h1>
         <p class="sub">Gracias por tu interés en GAINCO. Estamos haciendo una pausa en la recepción de nuevas postulaciones. Vuelve pronto${CONTACTO ? ' o escríbenos por WhatsApp si tienes dudas' : ''}.</p>
+        ${S.pausaEnCaptura ? `<p class="nota">Guardamos lo que escribiste en este teléfono. Cuando volvamos a abrir, sigues donde te quedaste.</p>` : ''}
       </main>
-      <div class="pie">${wa}<md-filled-tonal-button data-a="regreso">Ya me postulé: subir documentos</md-filled-tonal-button></div>`,
+      <div class="pie">${wa}${yaMePostule}</div>`,
     }
   },
 
-  inicio: () => {
-    const tarjetas = S.vacantes
-      .map(
-        (v) => `<button type="button" class="tarjeta" data-a="ver" data-id="${esc(v.id)}"><md-ripple></md-ripple>${icono(v)}
-        <span class="cuerpo"><span class="puesto">${esc(nombreVacante(v))}</span><span class="lugar">${esc(lugar(v, turnoTexto(v.turno)))}</span>
-        ${v.sueldo_semanal_neto != null ? `<span class="pago">${sueldoTexto(v)}</span>` : ''}</span>
-        <span class="flecha">${UI.siguiente}</span></button>`,
-      )
-      .join('')
-    return {
-      html: `${barra()}<main class="contenido">
+  // El encabezado se pinta en cuanto corre el JS; la lista llega después sin repintar el título.
+  inicio: () => ({
+    html: `${barra()}<main class="contenido">
         <div><h1 tabindex="-1">Trabajo en planta, con pago cada semana</h1><p class="sub" style="margin-top:8px">Elige un puesto y mándanos tus datos desde tu teléfono.</p></div>
         <md-filled-tonal-button class="ancho" data-a="regreso">Ya me postulé: subir documentos</md-filled-tonal-button>
         <h2>Vacantes de hoy</h2>
-        ${S.vacantes.length ? tarjetas : `<p class="nota">Hoy no hay vacantes publicadas. Déjanos tus datos y te llamamos cuando haya una.</p>`}
-        <button type="button" class="tarjeta" data-a="libre"><md-ripple></md-ripple>${icono(null)}<span class="cuerpo"><span class="puesto">No veo mi puesto</span><span class="lugar">Déjanos tus datos y te llamamos cuando haya uno.</span></span><span class="flecha">${UI.siguiente}</span></button>
+        <div class="vacantes" id="vacantes" ${S.vacantesListas ? '' : 'aria-busy="true"'}>${tarjetasVacantes()}</div>
       </main>`,
-    }
-  },
+  }),
 
   detalle: () => {
     const v = vacante()
@@ -408,30 +557,34 @@ const V = {
   },
 
   paso: () => {
-    const p = PASOS[S.paso]
+    const lista = pasos()
+    const p = lista[S.paso]
     const d = S.d
     const ec = S.err && S.err.campo
-    const er = (c) => (ec === c ? 'error' : '')
     let c = ''
+    if (p === 'puesto') {
+      c = `<h1 tabindex="-1">¿Qué puesto buscas?</h1>
+        <md-outlined-text-field id="f-puesto" label="Puesto" data-max="${MAX.puesto}" value="${esc(d.puestoLibre)}" ${errAttr('puesto')}></md-outlined-text-field>
+        <div class="bloque"><p class="pregunta" id="q-ciudad">¿En qué ciudad quieres trabajar?</p>${opcionesRadio('ciudad', CIUDADES.map((x) => [x, x]), d.ciudad, 'q-ciudad', ec === 'ciudad')}</div>`
+    }
     if (p === 'nombre') {
-      c = `${!vacante() ? `<md-outlined-text-field id="f-puesto" label="¿Qué puesto buscas?" value="${esc(d.puestoLibre)}" ${er('puesto')}></md-outlined-text-field>
-          <div class="bloque"><p class="pregunta" id="q-ciudad">¿En qué ciudad quieres trabajar?</p>${opcionesRadio('ciudad', CIUDADES.map((x) => [x, x]), d.ciudad)}</div>` : ''}
-        <h1 tabindex="-1">¿Cómo te llamas?</h1>
-        <md-outlined-text-field id="f-nombre" label="Nombre completo" autocomplete="name" autocapitalize="words" supporting-text="Como viene en tu INE." value="${esc(d.nombre)}" ${er('nombre')}></md-outlined-text-field>
-        <div class="trampa" aria-hidden="true"><label>No llenes este campo<input id="f-website" name="website" tabindex="-1" autocomplete="off"></label></div>
-        <div class="aviso-caja">
-          <label class="casilla"><md-checkbox id="f-acepto" touch-target="wrapper" ${d.acepto ? 'checked' : ''} aria-describedby="t-acepto"></md-checkbox><span id="t-acepto">Acepto que GAINCO use mis datos para ofrecerme trabajo.</span></label>
+      c = `<h1 tabindex="-1">¿Cómo te llamas?</h1>
+        <md-outlined-text-field id="f-nombre" label="Nombre completo" autocomplete="name" autocapitalize="words" data-cap="words" data-max="${MAX.nombre}" supporting-text="Como viene en tu INE." value="${esc(d.nombre)}" ${errAttr('nombre')}></md-outlined-text-field>
+        <div class="trampa" aria-hidden="true"><label>No llenes este campo<input id="f-website" name="gx_no_llenar" tabindex="-1" autocomplete="off"></label></div>
+        <div class="aviso-caja ${ec === 'acepto' ? 'error' : ''}">
+          <label class="casilla"><md-checkbox id="f-acepto" touch-target="wrapper" ${d.acepto ? 'checked' : ''} aria-label="Acepto que GAINCO use mis datos para ofrecerme trabajo."></md-checkbox><span aria-hidden="true">Acepto que GAINCO use mis datos para ofrecerme trabajo.</span></label>
           <md-text-button data-a="aviso">Leer el aviso de privacidad</md-text-button>
         </div>`
     }
     if (p === 'telefono') {
       c = `<h1 tabindex="-1">¿A qué número te llamamos?</h1>
-        <md-outlined-text-field id="f-tel" label="Teléfono celular" type="tel" inputmode="numeric" autocomplete="tel-national" supporting-text="Con este número podrás volver a entrar después." value="${esc(d.tel)}" ${er('tel')}></md-outlined-text-field>`
+        <md-outlined-text-field id="f-tel" label="Teléfono celular" type="tel" inputmode="numeric" autocomplete="tel-national" supporting-text="Con este número podrás volver a entrar después." value="${esc(d.tel)}" ${errAttr('tel')}></md-outlined-text-field>`
     }
     if (p === 'nacimiento') {
-      c = `<h1 tabindex="-1">¿Cuándo naciste?</h1>${campoFecha('f', d, ec)}`
+      c = `<h1 tabindex="-1" id="q-fecha">¿Cuándo naciste?</h1>${campoFecha('f', d, ec)}`
     }
     if (p === 'empresas') {
+      const lleno = d.empresas.length >= MAX.empresas
       c = `<h1 tabindex="-1">¿En qué empresas has trabajado?</h1><p class="sub">Empieza por la más reciente.</p>
         ${d.empresas
           .map(
@@ -439,15 +592,15 @@ const V = {
             <md-text-button data-a="quitar" data-i="${i}" aria-label="Quitar ${esc(x.empresa)}">Quitar</md-text-button></div>`,
           )
           .join('')}
-        ${d.primerEmpleo ? '' : `<md-outlined-text-field id="f-emp" label="Nombre de la empresa" value="${esc(d.empTmp)}" ${er('emp')}></md-outlined-text-field>
+        ${d.primerEmpleo || lleno ? '' : `<md-outlined-text-field id="f-emp" label="Nombre de la empresa" data-max="${MAX.empresa}" value="${esc(d.empTmp)}" ${errAttr('emp')}></md-outlined-text-field>
           <md-outlined-select id="f-emp-t" label="¿Cuánto tiempo?">${TIEMPOS.map((t) => `<md-select-option value="${t[0]}" ${d.empTiempo === t[0] ? 'selected' : ''}><div slot="headline">${t[1]}</div></md-select-option>`).join('')}</md-outlined-select>
-          <md-filled-tonal-button class="ancho" data-a="agregar">+ Agregar ${d.empresas.length ? 'otra ' : ''}empresa</md-filled-tonal-button>`}
-        ${d.empresas.length ? '' : `<label class="casilla"><md-checkbox id="f-primer" touch-target="wrapper" ${d.primerEmpleo ? 'checked' : ''}></md-checkbox><span>Este sería mi primer trabajo</span></label>`}`
+          <md-filled-tonal-button class="ancho" data-a="agregar">${UI.mas.replace('<svg', '<svg slot="icon"')}Agregar ${d.empresas.length ? 'otra ' : ''}empresa</md-filled-tonal-button>`}
+        ${d.empresas.length ? '' : `<label class="casilla ${ec === 'emp' ? 'error' : ''}"><md-checkbox id="f-primer" touch-target="wrapper" ${d.primerEmpleo ? 'checked' : ''} aria-label="Este sería mi primer trabajo"></md-checkbox><span aria-hidden="true">Este sería mi primer trabajo</span></label>`}`
     }
     if (p === 'experiencia') {
-      c = `<h1 tabindex="-1">¿Cuánta experiencia tienes como ${esc(puestoTexto())}?</h1>
-        ${opcionesRadio('exp', EXPERIENCIA, d.exp)}
-        <md-outlined-text-field id="f-exp-t" type="textarea" rows="4" label="Cuéntanos qué sabes hacer" value="${esc(d.expTexto)}" ${er('expTexto')}></md-outlined-text-field>`
+      c = `<h1 tabindex="-1" id="q-exp">¿Cuánta experiencia tienes como ${esc(puestoTexto())}?</h1>
+        ${opcionesRadio('exp', EXPERIENCIA, d.exp, 'q-exp', ec === 'exp')}
+        <md-outlined-text-field id="f-exp-t" type="textarea" rows="4" data-max="${MAX.expTexto}" label="Cuéntanos qué sabes hacer" value="${esc(d.expTexto)}" ${errAttr('expTexto')}></md-outlined-text-field>`
     }
     if (p === 'documentos') {
       c = `<h1 tabindex="-1">Tus documentos</h1><p class="sub">Tómales foto con tu teléfono. Que se lean bien.</p><div class="docs" id="docs">${listaDocs()}</div>`
@@ -456,33 +609,47 @@ const V = {
       const v = vacante()
       const exp = (EXPERIENCIA.find((x) => x[0] === d.exp) || [])[1] || ''
       const total = S.post ? S.post.documentos.length : 0
-      c = `<h1 tabindex="-1">Revisa y envía</h1><dl class="datos">
-        <div><dt>Puesto</dt><dd>${esc(v ? nombreVacante(v) : d.puestoLibre)}${v ? `<small>${esc(lugar(v))}</small>` : d.ciudad ? `<small>${esc(d.ciudad)}</small>` : ''}</dd></div>
-        <div><dt>Nombre</dt><dd>${esc(d.nombre.trim())}</dd></div>
-        <div><dt>Teléfono</dt><dd>${esc(telefonoBonito(d.tel))}</dd></div>
-        <div><dt>Nacimiento</dt><dd>${esc(fechaLarga(fechaIso(d.dia, d.mes, d.anio)))}</dd></div>
-        <div><dt>Empresas</dt><dd>${d.primerEmpleo ? 'Primer trabajo' : esc(d.empresas.map((x) => x.empresa).join(', '))}</dd></div>
-        <div><dt>Experiencia</dt><dd>${esc(exp)}</dd></div>
-        <div><dt>Documentos</dt><dd>${total - faltan()} de ${total}</dd></div></dl>
-        <p class="ayuda">Si algo está mal, toca «Regresar» arriba para corregirlo.</p>`
+      // Un «Cambiar» por renglón: salta al paso y, al guardar, regresa aquí.
+      const fila = (et, valor, paso, nombreAccion) =>
+        `<div><div class="rv"><span class="dt">${et}</span><span class="dd">${valor}</span></div>${
+          paso ? `<md-text-button data-a="cambiar" data-paso="${paso}" aria-label="Cambiar ${nombreAccion}">Cambiar</md-text-button>` : ''
+        }</div>`
+      c = `<h1 tabindex="-1">Revisa y envía</h1><div class="datos revisa">
+        ${fila('Puesto', `${esc(v ? nombreVacante(v) : d.puestoLibre)}${v ? `<small>${esc(lugar(v))}</small>` : d.ciudad ? `<small>${esc(d.ciudad)}</small>` : ''}`, v ? null : 'puesto', 'puesto')}
+        ${fila('Nombre', esc(d.nombre.trim()), 'nombre', 'nombre')}
+        ${fila('Teléfono', esc(telefonoBonito(d.tel)), 'telefono', 'teléfono')}
+        ${fila('Nacimiento', esc(fechaLarga(fechaIso(d.dia, d.mes, d.anio))), 'nacimiento', 'fecha de nacimiento')}
+        ${fila('Empresas', d.primerEmpleo ? 'Primer trabajo' : esc(d.empresas.map((x) => x.empresa).join(', ')), 'empresas', 'empresas')}
+        ${fila('Experiencia', esc(exp), 'experiencia', 'experiencia')}
+        ${fila('Documentos', `${total - faltan()} de ${total}`, 'documentos', 'documentos')}</div>
+        <p class="ayuda">Si algo está mal, toca «Cambiar» junto a ese dato.</p>`
     }
     const v = vacante()
     const titulo = v ? `${nombreVacante(v)} · ${[v.planta, v.ciudad].filter(Boolean).join(' ')}` : 'Tu postulación'
     const ultimo = p === 'enviar'
-    let etiqueta = ultimo ? 'Enviar mi postulación' : p === 'documentos' && faltan() ? 'Seguir, subo el resto después' : 'Siguiente'
+    const corrigiendo = S.corrige && S.corrige.paso === S.paso && S.corrige.volver === P('enviar')
+    // Sin la solicitud no se puede seguir: el botón no promete «subo el resto después».
+    let etiqueta = ultimo
+      ? 'Enviar mi postulación'
+      : corrigiendo
+        ? 'Guardar y volver a revisar'
+        : p === 'documentos' && faltan() && S.post && S.post.solicitud_completa
+          ? 'Seguir, subo el resto después'
+          : 'Siguiente'
     if (S.ocupado) etiqueta = ultimo ? 'Enviando…' : 'Guardando…'
     else if (S.err && S.err.red) etiqueta = 'Intentar de nuevo'
-    const pct = (S.paso + 1) / PASOS.length
+    const pct = (S.paso + 1) / lista.length
+    const campoVisible = !!(ec && CAMPOS_TEXTO[ec] && c.includes(`id="${CAMPOS_TEXTO[ec]}"`))
     return {
-      html: `${barra(titulo)}<div class="progreso"><md-linear-progress value="${pct}" aria-label="Paso ${S.paso + 1} de ${PASOS.length}"></md-linear-progress></div>
-        <main class="contenido"><p class="paso-n">Paso ${S.paso + 1} de ${PASOS.length}</p>${c}${errorHtml()}</main>
+      html: `${barra(titulo)}<div class="progreso"><md-linear-progress value="${pct}" aria-label="Paso ${S.paso + 1} de ${lista.length}"></md-linear-progress></div>
+        <main class="contenido"><p class="paso-n">Paso ${S.paso + 1} de ${lista.length}</p>${c}${errorHtml(campoVisible)}</main>
         <div class="pie" id="pie"><md-filled-button data-a="siguiente" ${S.ocupado ? 'disabled' : ''}>${esc(etiqueta)}</md-filled-button></div>`,
     }
   },
 
   listo: () => {
     const n = faltan()
-    const nombre = (S.post && S.post.nombre_pila) || S.d.nombre.trim().split(/\s+/)[0] || ''
+    const nombre = (S.post && S.post.nombre_pila) || primerNombre(S.d.nombre)
     const tel = limpiaTelefono(S.d.tel)
     const v = vacante()
     return {
@@ -492,17 +659,29 @@ const V = {
         <p class="sub">${tel.length === 10 ? `Recursos Humanos te va a llamar al <b class="nowrap">${esc(telefonoBonito(tel))}</b>.` : 'Recursos Humanos te va a llamar.'}</p>
         ${n ? `<p class="nota">Te faltan <b>${n} ${n === 1 ? 'documento' : 'documentos'}</b>. Puedes subirlos cuando los tengas: entra a esta misma página y toca «Ya me postulé».</p>` : `<p class="nota">Ya tenemos todos tus documentos.</p>`}
         <div class="izq"><h2>Lo que sigue</h2>${proceso(true, v && v.requiere_probeta)}</div>
-      </main><div class="pie">${n ? `<md-filled-button data-a="mios">Subir documentos ahora</md-filled-button>` : ''}<md-text-button data-a="inicio">Ver más vacantes</md-text-button></div>`,
+      </main><div class="pie">${n ? `<md-filled-button data-a="mios">Subir documentos ahora</md-filled-button>` : `<md-filled-button data-a="terminar">Terminar</md-filled-button>`}</div>`,
     }
   },
 
-  regreso: () => ({
-    html: `${barra('Ya me postulé')}<main class="contenido">
+  regreso: () => {
+    const campoVisible = !!(S.err && S.err.campo === 'tel')
+    return {
+      html: `${barra('Ya me postulé')}<main class="contenido">
       <h1 tabindex="-1">Entra con tus datos</h1><p class="sub">Los mismos que pusiste al postularte.</p>
-      <md-outlined-text-field id="r-tel" label="Teléfono celular" type="tel" inputmode="numeric" autocomplete="tel-national" value="${esc(S.d.tel)}" ${S.err && S.err.campo === 'tel' ? 'error' : ''}></md-outlined-text-field>
-      <div class="bloque"><p class="pregunta">Fecha en que naciste</p>${campoFecha('r', S.d, S.err && S.err.campo)}</div>
-      ${errorHtml()}</main>
+      <md-outlined-text-field id="r-tel" label="Teléfono celular" type="tel" inputmode="numeric" autocomplete="tel-national" value="${esc(S.d.tel)}" ${errAttr('tel')}></md-outlined-text-field>
+      <div class="bloque"><p class="pregunta" id="q-rfecha">Fecha en que naciste</p>${campoFecha('r', S.d, S.err && S.err.campo)}</div>
+      ${errorHtml(campoVisible)}</main>
       <div class="pie"><md-filled-button data-a="entrar" ${S.ocupado ? 'disabled' : ''}>${S.ocupado ? 'Entrando…' : S.err && S.err.red ? 'Intentar de nuevo' : 'Entrar'}</md-filled-button></div>`,
+    }
+  },
+
+  // Teléfono compartido: antes de mostrar los datos de alguien, se pregunta si es esa persona.
+  quien: () => ({
+    html: `${barra()}<main class="contenido centro">
+      <span class="circulo">${UI.doc}</span>
+      <h1 tabindex="-1">¿Eres ${esc(S.quien ? S.quien.nombre : '')}?</h1>
+      </main>
+      <div class="pie"><md-filled-button data-a="soy-yo">Sí, seguir</md-filled-button><md-filled-tonal-button data-a="otra-persona">Soy otra persona</md-filled-tonal-button></div>`,
   }),
 
   mios: () => {
@@ -517,17 +696,28 @@ const V = {
     }
     const n = faltan()
     const enviada = S.post.enviada
+    const solOk = S.post.solicitud_completa
     let pie
     if (!enviada) {
       pie = `<md-filled-button data-a="enviar-mios" ${S.ocupado ? 'disabled' : ''}>${S.ocupado ? 'Enviando…' : 'Enviar mi postulación'}</md-filled-button>`
     } else {
       pie = `<md-${n ? 'filled-tonal' : 'filled'}-button data-a="terminar">Terminar</md-${n ? 'filled-tonal' : 'filled'}-button>`
     }
+    // Sin enviar, el título es el paso que falta; «te va a llamar» sólo cuando ya se envió.
+    let titulo = n ? `Te ${n === 1 ? 'falta 1 documento' : `faltan ${n} documentos`}` : 'Ya tenemos todo'
+    if (!enviada && solOk) titulo = 'Falta un paso: enviar tu postulación'
+    const sub = n ? 'Sube los que tengas. Se guardan solos.' : enviada ? 'Gracias. Recursos Humanos te va a llamar.' : ''
+    const de = S.post.nombre_pila ? `Postulación de ${S.post.nombre_pila}${S.post.puesto ? ` · ${S.post.puesto}` : ''}` : ''
+    const segundo = S.avisoSegundo
+      ? `<p class="nota aviso">${S.post.puesto ? `Ya te habías postulado para ${esc(S.post.puesto)}.` : 'Ya te habías postulado.'} Con este teléfono sólo se puede una postulación.</p>`
+      : ''
     return {
       html: `${barra('Mis documentos')}<main class="contenido">
-        <h1 tabindex="-1">${n ? `Te ${n === 1 ? 'falta 1 documento' : `faltan ${n} documentos`}` : 'Ya tenemos todo'}</h1>
-        <p class="sub">${n ? 'Sube los que tengas. Se guardan solos.' : 'Gracias. Recursos Humanos te va a llamar.'}</p>
-        ${!enviada ? `<p class="nota aviso">Tu postulación todavía no está enviada. Cuando subas tu solicitud de empleo, toca «Enviar mi postulación».</p>` : ''}
+        ${segundo}
+        ${de ? `<p class="paso-n">${esc(de)}</p>` : ''}
+        <h1 tabindex="-1">${titulo}</h1>
+        ${sub ? `<p class="sub">${sub}</p>` : ''}
+        ${!enviada && !solOk ? `<p class="nota aviso">Tu postulación todavía no está enviada. Cuando subas tu solicitud de empleo, toca «Enviar mi postulación».</p>` : ''}
         <div class="docs" id="docs">${listaDocs()}</div>${errorHtml()}</main>
         <div class="pie" id="pie">${pie}</div>`,
     }
@@ -546,29 +736,56 @@ function hojaAviso() {
     <md-filled-button class="ancho" data-a="cerrar">Entendido</md-filled-button></div></div>`
 }
 
+// La hoja se agrega encima de la pantalla sin repintarla: lo de atrás queda `inert` (el foco
+// no se escapa) y al cerrarla el foco vuelve al botón que la abrió, sin mover el scroll.
+function abreHoja() {
+  if (app.querySelector('.hoja')) return
+  for (const el of Array.from(app.children)) el.setAttribute('inert', '')
+  app.insertAdjacentHTML('beforeend', hojaAviso())
+  const panel = app.querySelector('.hoja .panel')
+  if (panel) panel.focus({ preventScroll: true })
+}
+
+function cierraHoja(devuelveFoco) {
+  const h = app.querySelector('.hoja')
+  if (h) h.remove()
+  app.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'))
+  if (devuelveFoco) {
+    const b = app.querySelector('[data-a="aviso"]')
+    if (b) b.focus({ preventScroll: true })
+  }
+}
+
 // ======================= Pintar =======================
 
 function normaliza() {
+  if (S.v === 'quien' && !S.quien) S.v = 'inicio'
   if (S.v === 'detalle' && !vacante()) S.v = 'inicio'
   if (S.v === 'paso') {
     if (S.enviada) S.v = 'inicio'
     else if (S.vacId && !vacante()) S.v = 'inicio'
-    else if (S.paso >= P_DOCUMENTOS && (!S.token || !S.post)) S.paso = Math.min(S.paso, P_EXPERIENCIA)
+    else if (S.paso >= P('documentos') && (!S.token || !S.post)) S.paso = Math.min(S.paso, P('experiencia'))
   }
+  if ((S.v === 'inicio' || S.v === 'detalle' || S.v === 'paso') && S.caido) S.v = 'pausa'
   // La pausa sólo apaga el ALTA (el servidor sigue aceptando documentos y envío): quien ya
   // tiene su borrador en documentos o en revisar puede terminar.
-  const yaEmpezo = S.v === 'paso' && S.paso >= P_DOCUMENTOS && S.token && S.post
+  const yaEmpezo = S.v === 'paso' && S.paso >= P('documentos') && S.token && S.post
   if ((S.v === 'inicio' || S.v === 'detalle' || S.v === 'paso') && !S.abiertas && !yaEmpezo) S.v = 'pausa'
 }
 
 function pinta(cambioDeVista) {
   normaliza()
+  // La entrada del historial dice lo que se ve (si normaliza cambió algo, se corrige aquí).
+  const st = history.state
+  if (!st || st.carga !== CARGA || st.v !== S.v || st.paso !== S.paso || st.vacId !== S.vacId) {
+    history.replaceState(estadoActual(), '')
+  }
   const vista = V[S.v] || V.inicio
   const { html } = vista()
-  app.innerHTML = html + (S.hoja ? hojaAviso() : '')
+  app.innerHTML = html
+  ajustaCampos()
   if (S.hoja) {
-    const panel = app.querySelector('.hoja .panel')
-    if (panel) panel.focus({ preventScroll: true })
+    abreHoja()
     return
   }
   if (cambioDeVista) {
@@ -578,9 +795,37 @@ function pinta(cambioDeVista) {
   }
   if (S.err) {
     // Después de que los campos M3 terminen de medirse, o el aviso queda bajo el pie fijo.
-    setTimeout(muestraError, 80)
+    // Tras una acción (el botón que se tocó se repintó) o si el error lo pide, el foco va al error.
+    const enfocar = !cambioDeVista || !!S.err.enfocar
+    delete S.err.enfocar
+    setTimeout(() => {
+      muestraError()
+      if (enfocar) enfocaError()
+    }, 80)
   }
   if (S.v === 'mios' && !S.post && !S.cargandoPost && !S.errPost) cargaPostulacion()
+}
+
+// Lo que @material/web no reenvía al <input> de adentro: la tecla de acción del teclado
+// (`enterkeyhint`) y la mayúscula al inicio de cada nombre (`autocapitalize`). El tope de
+// caracteres también va directo al <input>: en el host, M3 pinta un contador «0 / 200».
+function ajustaCampos() {
+  app.querySelectorAll('md-outlined-text-field').forEach((f) => {
+    Promise.resolve(f.updateComplete).then(() => {
+      const i = f.shadowRoot && f.shadowRoot.querySelector('input, textarea')
+      if (!i) return
+      if (f.dataset.max) i.setAttribute('maxlength', f.dataset.max)
+      if (f.type === 'textarea') return
+      i.setAttribute('enterkeyhint', S.v === 'regreso' ? 'go' : 'next')
+      if (f.dataset.cap) i.setAttribute('autocapitalize', f.dataset.cap)
+    })
+  })
+}
+
+// Los componentes recién pintados todavía no tienen su <button>/<input> adentro: el foco espera.
+function enfoca(el, opciones) {
+  if (!el) return
+  Promise.resolve(el.updateComplete).then(() => el.focus(opciones))
 }
 
 // Lleva el aviso de error a la vista, completo y por encima del pie fijo.
@@ -595,6 +840,24 @@ function muestraError() {
   else if (r.top < arriba) window.scrollTo(0, window.scrollY + r.top - arriba)
 }
 
+// Foco al primer campo con error (el lector de pantalla lee su etiqueta y su error); si el
+// error no es de un campo, a la acción del aviso o al botón principal (el que se tocó).
+function enfocaError() {
+  if (!S.err) return
+  const campo = S.err.campo
+  let el = null
+  const t = errEnCampo()
+  if (t) el = t
+  else if (campo === 'acepto') el = document.getElementById('f-acepto')
+  else if (campo === 'ciudad' || campo === 'exp') el = app.querySelector(`md-radio[name="${campo}"]`)
+  else if (campo === 'fecha') {
+    const pre = S.v === 'regreso' ? 'r' : 'f'
+    el = ['dia', 'mes', 'anio'].map((x) => document.getElementById(`${pre}-${x}`)).find((s) => s && !s.value) || document.getElementById(`${pre}-dia`)
+  } else if (campo === 'emp') el = document.getElementById('f-emp') || document.getElementById('f-primer')
+  if (!el) el = app.querySelector('#error md-text-button') || app.querySelector('.pie md-filled-button:not([disabled])')
+  enfoca(el)
+}
+
 // Un aviso de la pantalla de documentos ya no aplica en cuanto se toca un documento.
 function quitaError() {
   if (!S.err) return
@@ -603,10 +866,14 @@ function quitaError() {
   if (e) e.remove()
 }
 
-// Repinta sólo la lista de documentos y el pie (subidas): no mueve el scroll ni el foco.
+// Repinta sólo la lista de documentos y el pie (subidas): no mueve el scroll. El foco vuelve
+// al botón de la parte que se estaba usando (Cambiar, Reintentar…), no se pierde en la página.
 function repintaDocs() {
   const docs = document.getElementById('docs')
   if (!docs) return
+  const activo = document.activeElement
+  const enDocs = activo && activo !== document.body && docs.contains(activo) ? activo.dataset && activo.dataset.k : null
+  const perdido = !activo || activo === document.body || docs.contains(activo)
   docs.innerHTML = listaDocs()
   const pie = document.getElementById('pie')
   if (pie) {
@@ -614,6 +881,10 @@ function repintaDocs() {
     tmp.innerHTML = V[S.v]().html
     const nuevo = tmp.querySelector('#pie')
     if (nuevo) pie.innerHTML = nuevo.innerHTML
+  }
+  const k = enDocs || (perdido ? S.focoDoc : null)
+  if (k) {
+    enfoca(docs.querySelector(`[data-k="${k}"]`), { preventScroll: true })
   }
 }
 
@@ -627,14 +898,36 @@ function avisa(texto) {
 
 // ======================= Errores =======================
 
+// Campo que rechazó el servidor (`details.issues[0].path`) → paso donde se corrige.
+const CAMPO_SERVIDOR = [
+  [/^telefono/, { paso: 'telefono', campo: 'tel', texto: 'Revisa tu número de teléfono: no parece un celular de México.', etiqueta: 'Corregir teléfono' }],
+  [/^fecha_nacimiento/, { paso: 'nacimiento', campo: 'fecha', texto: 'Revisa tu fecha de nacimiento.', etiqueta: 'Corregir fecha de nacimiento' }],
+  [/^nombre/, { paso: 'nombre', campo: 'nombre', texto: 'Revisa tu nombre: escribe tu nombre y tus apellidos.', etiqueta: 'Corregir nombre' }],
+  [/^experiencia_laboral/, { paso: 'empresas', campo: 'emp', texto: 'Revisa los nombres de las empresas donde has trabajado.', etiqueta: 'Corregir empresas' }],
+  [/^puesto_interes_otro/, { paso: 'puesto', campo: 'puesto', texto: 'Revisa el puesto que buscas.', etiqueta: 'Corregir puesto' }],
+  [/^ciudad_interes/, { paso: 'puesto', campo: 'ciudad', texto: 'Elige en qué ciudad quieres trabajar.', etiqueta: 'Corregir ciudad' }],
+  [/^experiencia_(detalle|anios)/, { paso: 'experiencia', campo: 'expTexto', texto: 'Revisa lo que escribiste de tu experiencia.' }],
+]
+
 function mensajeError(e, contexto) {
   if (!e || e.status === undefined) return { texto: 'Algo salió mal. Intenta de nuevo.' }
   if (e.status === 0) return { texto: 'No hay conexión. Revisa la señal de tu teléfono y vuelve a intentar. Lo que escribiste no se pierde.', red: true }
   if (e.code === 'DEMASIADOS_INTENTOS') return { texto: 'Demasiados intentos. Espera 15 minutos y vuelve a intentar.' }
-  if (e.status === 429) return { texto: 'Hiciste muchos intentos seguidos. Espera unos minutos y vuelve a intentar.' }
-  if (e.code === 'POSTULACIONES_PAUSADAS' || e.status === 503) return { texto: 'Por el momento no estamos recibiendo postulaciones.', pausa: true }
-  if (e.code === 'EDAD_MINIMA') return { texto: 'Necesitas tener 18 años o más para postularte. Revisa tu fecha de nacimiento.', accion: { etiqueta: 'Corregir fecha de nacimiento', a: 'ir-fecha' } }
+  // El límite es por red (una oficina, un mismo Wi-Fi): no es culpa de quien llena.
+  if (e.status === 429) return { texto: 'Hay mucha gente entrando ahora. Espera un minuto y vuelve a intentar.' }
+  // Sólo el código de pausa es pausa; cualquier otro 503 es una falla pasajera.
+  if (e.code === 'POSTULACIONES_PAUSADAS') return { texto: 'Por el momento no estamos recibiendo postulaciones.', pausa: true }
+  if (e.code === 'EDAD_MINIMA')
+    return { texto: 'Necesitas tener 18 años o más para postularte. Revisa tu fecha de nacimiento.', campoLlegada: 'fecha', accion: { etiqueta: 'Corregir fecha de nacimiento', a: 'ir-paso', paso: 'nacimiento' } }
   if (e.code === 'POSTULACION_YA_EXISTE') {
+    if (e.conToken) {
+      // Con su propio token sólo choca si el teléfono nuevo ya es de OTRA postulación.
+      return {
+        texto: `El teléfono ${telefonoBonito(S.d.tel)} ya tiene otra postulación. Revisa que esté bien escrito.`,
+        campoLlegada: 'tel',
+        accion: { etiqueta: 'Corregir teléfono', a: 'ir-paso', paso: 'telefono' },
+      }
+    }
     return {
       texto: `Ya hay una postulación con el teléfono ${telefonoBonito(S.d.tel)}, pero con otra fecha de nacimiento. Si ya te postulaste, entra con tus datos para subir tus documentos.`,
       accion: { etiqueta: 'Ir a «Ya me postulé»', a: 'ir-regreso' },
@@ -643,7 +936,17 @@ function mensajeError(e, contexto) {
   if (e.code === 'SOLICITUD_INCOMPLETA') return { texto: 'Falta tu solicitud de empleo llena. Sube los dos lados o un PDF para poder enviar.' }
   if (e.code === 'POSTULACION_NO_ENCONTRADA' || (e.status === 404 && contexto === 'acceso'))
     return { texto: 'No encontramos una postulación con esos datos. Revisa tu teléfono y tu fecha de nacimiento.' }
-  if (contexto === 'alta' && (e.status === 404 || (e.status === 400 && e.field === 'vacante_id'))) return { texto: 'Esa vacante ya no está disponible. Regresa al inicio para ver las vacantes de hoy.', accion: { etiqueta: 'Ver vacantes', a: 'inicio' } }
+  if (contexto === 'alta' && (e.status === 404 || (e.status === 400 && e.field === 'vacante_id')))
+    return { texto: 'Esa vacante ya no está disponible. Regresa al inicio para ver las vacantes de hoy.', accion: { etiqueta: 'Ver vacantes', a: 'ver-vacantes' } }
+  if ((e.status === 400 || e.status === 422) && contexto === 'alta' && e.field) {
+    const hit = CAMPO_SERVIDOR.find(([re]) => re.test(e.field))
+    if (hit) {
+      const m = hit[1]
+      const destino = P(m.paso)
+      if (destino === S.paso || destino < 0) return { texto: m.texto, campo: m.campo }
+      return { texto: m.texto, campoLlegada: m.campo, accion: { etiqueta: m.etiqueta, a: 'ir-paso', paso: m.paso } }
+    }
+  }
   if (e.status === 400 || e.status === 422) return { texto: 'Revisa tus datos: algo no quedó bien escrito. Si sigue fallando, intenta más tarde.' }
   return { texto: 'Algo falló de nuestro lado. Intenta de nuevo en un momento.' }
 }
@@ -654,9 +957,10 @@ function mensajeSubida(e) {
   if (!e || e.status === undefined) return 'No se pudo subir. Intenta de nuevo.'
   if (e.status === 0) return 'Se cortó la conexión. Toca «Reintentar».'
   if (e.status === 413 || e.code === 'FILE_UPLOAD_ERROR') return 'Este archivo pesa más de 10 MB o no se pudo recibir. Toma una foto nueva o elige otro archivo.'
-  if (e.code === 'BUSINESS_RULE_VIOLATION') return 'Llegaste al máximo de 40 archivos para tu postulación. Si necesitas cambiar algo, llámanos o escríbenos.'
+  // El servidor dice cuál de sus dos reglas fue (tope de archivos o documento que no recibe).
+  if (e.code === 'BUSINESS_RULE_VIOLATION') return e.message && !/^HTTP /.test(e.message) ? e.message : 'Por ahora no podemos recibir este documento. Intenta más tarde.'
   if (e.status === 415 || e.status === 400) return 'Este archivo no se puede usar. Sube una foto o un PDF.'
-  if (e.status === 429) return 'Muchos intentos seguidos. Espera unos minutos y toca «Reintentar».'
+  if (e.status === 429) return 'Hay mucha gente subiendo archivos ahora. Espera un minuto y toca «Reintentar».'
   if (e.status === 404) return 'Tu postulación no se encontró. Entra de nuevo en «Ya me postulé».'
   return 'No se pudo subir. Toca «Reintentar».'
 }
@@ -664,22 +968,28 @@ function mensajeSubida(e) {
 // ======================= Validación por paso =======================
 
 function valida() {
-  const p = PASOS[S.paso]
+  const p = pasos()[S.paso]
   const d = S.d
+  if (p === 'puesto') {
+    if (d.puestoLibre.trim().replace(/\s+/g, ' ').length < 2) return { texto: 'Escribe qué puesto buscas.', campo: 'puesto' }
+    if (!d.ciudad) return { texto: 'Elige en qué ciudad quieres trabajar.', campo: 'ciudad' }
+  }
   if (p === 'nombre') {
-    if (!vacante() && !d.puestoLibre.trim()) return { texto: 'Escribe qué puesto buscas.', campo: 'puesto' }
-    if (!vacante() && !d.ciudad) return { texto: 'Elige en qué ciudad quieres trabajar.', campo: 'ciudad' }
-    if (d.nombre.trim().split(/\s+/).filter(Boolean).length < 2) return { texto: 'Escribe tu nombre y tus apellidos.', campo: 'nombre' }
+    const limpio = d.nombre.trim().replace(/\s+/g, ' ')
+    if (limpio.split(' ').filter(Boolean).length < 2 || limpio.length < 3) return { texto: 'Escribe tu nombre y tus apellidos.', campo: 'nombre' }
     if (!d.acepto) return { texto: 'Marca la casilla para aceptar el aviso de privacidad.', campo: 'acepto' }
   }
-  if (p === 'telefono' && limpiaTelefono(d.tel).length !== 10) return { texto: 'El teléfono debe tener 10 dígitos.', campo: 'tel' }
+  if (p === 'telefono') {
+    const t = problemaTelefono(d.tel)
+    if (t) return { texto: t, campo: 'tel' }
+  }
   if (p === 'nacimiento') {
-    if (!d.dia || !d.mes || !d.anio) return { texto: 'Elige día, mes y año.', campo: 'fecha' }
+    if (!d.dia || !d.mes || !d.anio) return { texto: 'Elige el día, el mes y el año en que naciste.', campo: 'fecha' }
     if (!fechaValida(d.dia, d.mes, d.anio)) return { texto: 'Esa fecha no existe. Revisa el día y el mes.', campo: 'fecha' }
     if (edadAproximada(d.dia, d.mes, d.anio) < 18) return { texto: 'Necesitas tener 18 años o más para postularte.', campo: 'fecha' }
   }
   if (p === 'empresas') {
-    agregaEmpresa()
+    if (agregaEmpresa() === 'corta') return { texto: 'Escribe el nombre de la empresa.', campo: 'emp' }
     if (!d.empresas.length && !d.primerEmpleo) return { texto: 'Escribe al menos una empresa, o marca que es tu primer trabajo.', campo: 'emp' }
   }
   if (p === 'experiencia') {
@@ -688,15 +998,17 @@ function valida() {
   }
   if (p === 'documentos') {
     if (subiendoAlgo()) return { texto: 'Espera a que terminen de subir tus documentos.' }
-    if (!S.post || !S.post.solicitud_completa) return { texto: 'Sube los dos lados de tu solicitud de empleo para continuar.' }
+    if (!S.post || !S.post.solicitud_completa) return { texto: T.solicitudFalta }
   }
   return null
 }
 
+// true si agregó; 'corta' si lo escrito no llega a un nombre (el servidor pide 2 letras).
 function agregaEmpresa() {
-  const nombre = S.d.empTmp.trim()
-  if (!nombre || S.d.primerEmpleo) return false
-  S.d.empresas.push({ empresa: nombre, tiempo: S.d.empTiempo || 'menos_1' })
+  const nombre = S.d.empTmp.trim().replace(/\s+/g, ' ')
+  if (!nombre || S.d.primerEmpleo || S.d.empresas.length >= MAX.empresas) return false
+  if (nombre.length < 2) return 'corta'
+  S.d.empresas.push({ empresa: nombre.slice(0, MAX.empresa), tiempo: S.d.empTiempo || 'menos_1' })
   S.d.empTmp = ''
   S.d.empTiempo = 'menos_1'
   return true
@@ -727,55 +1039,134 @@ function cuerpoAlta() {
 
 // ======================= Acciones con servidor =======================
 
+function guardaToken(t) {
+  S.token = t
+  S.tokenPropio = true
+  S.quienOk = true
+  tokenGuardado.guardar(t)
+}
+
+// Alta con el token del propio borrador (S-B1): así el servidor reescribe ESA postulación,
+// teléfono y fecha incluidos, en vez de compararlos. Sólo se manda el token que es de quien
+// está usando la página. Un servidor anterior al arreglo no conoce el campo y contesta 400
+// sin campo (clave desconocida): se repite una vez sin él, como antes.
+async function altaApi() {
+  const cuerpo = cuerpoAlta()
+  if (S.token && S.tokenPropio) {
+    try {
+      return await api.crearPostulacion({ ...cuerpo, token: S.token })
+    } catch (e) {
+      const servidorViejo = e.status === 400 && (!e.field || e.field === 'token')
+      if (!servidorViejo) {
+        e.conToken = true
+        throw e
+      }
+    }
+  }
+  return api.crearPostulacion(cuerpo)
+}
+
 async function crearBorrador() {
   S.ocupado = true
   S.err = null
   pinta(false)
   try {
-    const data = await api.crearPostulacion(cuerpoAlta())
-    S.token = data.token
-    tokenGuardado.guardar(data.token)
+    const data = await altaApi()
+    guardaToken(data.token)
     S.post = data.postulacion
     if (S.post && S.post.enviada) {
-      // Ya la había enviado desde este teléfono: no se pisa nada, se lleva a sus documentos.
+      // Ya la había enviado con este teléfono: no se pisa nada (un puesto por teléfono) y se
+      // le dice para qué puesto quedó, arriba de sus documentos.
       S.enviada = true
+      S.avisoSegundo = true
+      S.corrige = null
       borrador.borrar()
       S.ocupado = false
       reemplaza('mios')
       return
     }
-    ir('paso', { paso: P_DOCUMENTOS })
+    S.ocupado = false
+    const c = S.corrige
+    if (c) {
+      S.corrige = null
+      if (c.volver === P('enviar')) return vuelveA(c.volver, null, c.roto)
+      return vuelveA(c.volver, () => ir('paso', { paso: P('documentos') }), c.roto)
+    }
+    ir('paso', { paso: P('documentos') })
   } catch (e) {
     S.ocupado = false
     const m = mensajeError(e, 'alta')
     if (m.pausa) {
       S.abiertas = false
+      S.pausaEnCaptura = true
       reemplaza('pausa')
       return
     }
-    S.err = m
+    // Si el «Corregir …» llevaría al paso donde ya está, el error va pegado al campo.
+    if (m.accion && m.accion.a === 'ir-paso' && P(m.accion.paso) === S.paso) {
+      m.campo = m.campoLlegada
+      delete m.accion
+    }
+    S.err = { ...m, enfocar: true }
     pinta(false)
   }
+}
+
+// Token que dejó de valer con la página abierta (otra pestaña, otro teléfono): se repite el
+// alta en silencio (el servidor retoma por teléfono y fecha y da token nuevo).
+let renovando = null
+function renuevaToken() {
+  if (!renovando) {
+    renovando = altaApi()
+      .then((data) => {
+        guardaToken(data.token)
+        if (data.postulacion) S.post = data.postulacion
+        return true
+      })
+      .catch(() => false)
+      .finally(() => setTimeout(() => (renovando = null), 0))
+  }
+  return renovando
+}
+
+// En «Mis documentos» no hay datos para repetir el alta: se borra el token y se pide entrar.
+function tokenVencido() {
+  tokenGuardado.borrar()
+  S.token = null
+  S.tokenPropio = false
+  S.post = null
+  S.subidas = {}
+  reemplaza('regreso', { err: { texto: T.porSeguridad } })
 }
 
 async function enviar(desdeMios) {
   S.ocupado = true
   S.err = null
   pinta(false)
-  try {
-    const data = await api.enviar(S.token)
-    if (data && data.documentos) S.post = data
-    else S.post = await api.postulacion(S.token)
-    S.enviada = true
-    borrador.borrar()
-    S.ocupado = false
-    if (desdeMios) reemplaza('listo')
-    else ir('listo')
-  } catch (e) {
-    S.ocupado = false
-    S.err = mensajeError(e, 'enviar')
-    if (e.code === 'SOLICITUD_INCOMPLETA' && !desdeMios) S.err.accion = { etiqueta: 'Subir mi solicitud', a: 'ir-docs' }
-    pinta(false)
+  let renovado = false
+  for (;;) {
+    try {
+      const data = await api.enviar(S.token)
+      if (data && data.documentos) S.post = data
+      else S.post = await api.postulacion(S.token)
+      S.enviada = true
+      borrador.borrar()
+      S.ocupado = false
+      if (desdeMios) reemplaza('listo')
+      else ir('listo')
+      return
+    } catch (e) {
+      if (e.status === 404 && !desdeMios && !renovado) {
+        renovado = true
+        if (await renuevaToken()) continue
+      }
+      S.ocupado = false
+      if (e.status === 404 && desdeMios) return tokenVencido()
+      S.err = mensajeError(e, 'enviar')
+      if (e.code === 'SOLICITUD_INCOMPLETA' && !desdeMios) S.err.accion = { etiqueta: 'Subir mi solicitud', a: 'ir-docs' }
+      pinta(false)
+      return
+    }
   }
 }
 
@@ -792,28 +1183,38 @@ async function cargaPostulacion() {
   } catch (e) {
     S.cargandoPost = false
     if (e.status === 404 || e.status === 400) {
-      tokenGuardado.borrar()
-      S.token = null
-      reemplaza('regreso')
+      if (S.v === 'mios') tokenVencido()
       return
     }
     S.errPost = mensajeError(e).texto
   }
-  if (S.v === 'mios') pinta(false)
+  if (S.v !== 'mios') return
+  if (S.post && !S.quienOk) {
+    // Token guardado en este teléfono que nadie ha confirmado en esta visita.
+    S.quien = { nombre: S.post.nombre_pila || '', origen: 'token' }
+    if (S.quien.nombre) {
+      reemplaza('quien')
+      return
+    }
+    S.quienOk = true
+  }
+  pinta(false)
 }
 
 async function entrar() {
-  const tel = limpiaTelefono(document.getElementById('r-tel').value)
-  S.d.tel = document.getElementById('r-tel').value
+  const crudo = document.getElementById('r-tel').value
+  const tel = limpiaTelefono(crudo)
+  S.d.tel = crudo
   S.d.dia = document.getElementById('r-dia').value
   S.d.mes = document.getElementById('r-mes').value
   S.d.anio = document.getElementById('r-anio').value
-  if (tel.length !== 10) {
-    S.err = { texto: 'Escribe tu teléfono de 10 dígitos.', campo: 'tel' }
+  const pt = problemaTelefono(crudo)
+  if (pt) {
+    S.err = { texto: pt, campo: 'tel', enfocar: true }
     return pinta(false)
   }
   if (!fechaValida(S.d.dia, S.d.mes, S.d.anio)) {
-    S.err = { texto: 'Elige el día, el mes y el año en que naciste.', campo: 'fecha' }
+    S.err = { texto: 'Elige el día, el mes y el año en que naciste.', campo: 'fecha', enfocar: true }
     return pinta(false)
   }
   S.ocupado = true
@@ -821,15 +1222,14 @@ async function entrar() {
   pinta(false)
   try {
     const data = await api.acceso(tel, fechaIso(S.d.dia, S.d.mes, S.d.anio))
-    S.token = data.token
-    tokenGuardado.guardar(data.token)
+    guardaToken(data.token)
     S.post = null
     S.errPost = null
     S.ocupado = false
     reemplaza('mios')
   } catch (e) {
     S.ocupado = false
-    S.err = mensajeError(e, 'acceso')
+    S.err = { ...mensajeError(e, 'acceso'), enfocar: true }
     pinta(false)
   }
 }
@@ -837,7 +1237,7 @@ async function entrar() {
 async function subir(clave, parte, file) {
   const k = `${clave}:${parte}`
   quitaError()
-  S.subidas[k] = { estado: 'preparando', pct: 0 }
+  S.subidas[k] = { estado: 'preparando', pct: 0, pdf: esPdf(file) }
   repintaDocs()
   try {
     S.subidas[k].prep = await preparaArchivo(file)
@@ -852,19 +1252,31 @@ async function subir(clave, parte, file) {
 
 let enVuelo = 0
 let hubConcurrencia = false
-async function intentaSubida(k) {
+async function intentaSubida(k, renovado = false) {
   const s = S.subidas[k]
   if (!s || !s.prep) return
   const [clave, parte] = k.split(':')
   s.estado = 'subiendo'
   s.pct = 0
   s.msg = null
+  s.lenta = false
+  s.ultimo = Date.now()
   repintaDocs()
   enVuelo += 1
   if (enVuelo > 1) hubConcurrencia = true
+  // Si la barra no se mueve en 30 s, se dice que la señal está lenta (no que se colgó).
+  const vigia = setInterval(() => {
+    if (s.estado !== 'subiendo' || s.lenta || Date.now() - s.ultimo < 30000) return
+    s.lenta = true
+    const txt = app.querySelector(`[data-texto-subida="${k}"]`)
+    if (txt) txt.textContent = T.lenta
+  }, 5000)
+  let reintenta = false
   try {
     const data = await api.subirDocumento(S.token, clave, Number(parte), s.prep.blob, s.prep.nombre, (p) => {
+      if (p > s.pct) s.ultimo = Date.now()
       s.pct = p
+      s.lenta = false
       const barraP = app.querySelector(`[data-progreso="${k}"]`)
       if (barraP) barraP.value = p
       const txt = app.querySelector(`[data-texto-subida="${k}"]`)
@@ -875,10 +1287,23 @@ async function intentaSubida(k) {
     const doc = S.post.documentos.find((x) => x.clave === clave)
     avisa(`${doc ? doc.etiqueta : 'Documento'}: subido.`)
   } catch (e) {
-    S.subidas[k] = { ...s, estado: 'error', msg: mensajeSubida(e), prep: e.status === 413 || e.status === 415 || e.status === 400 ? null : s.prep }
-    avisa(S.subidas[k].msg)
+    if (e.status === 404 && S.v === 'paso' && !renovado && (await renuevaToken())) {
+      reintenta = true
+    } else if (e.status === 404 && S.v === 'mios') {
+      clearInterval(vigia)
+      enVuelo -= 1
+      tokenVencido()
+      return
+    } else {
+      // Sin «Reintentar» cuando repetir no puede funcionar (archivo rechazado o postulación perdida).
+      const sinCaso = e.status === 413 || e.status === 415 || e.status === 400 || e.status === 404
+      S.subidas[k] = { ...s, estado: 'error', msg: mensajeSubida(e), prep: sinCaso ? null : s.prep }
+      avisa(S.subidas[k].msg)
+    }
   }
+  clearInterval(vigia)
   enVuelo -= 1
+  if (reintenta) return intentaSubida(k, true)
   if (enVuelo === 0 && hubConcurrencia) {
     hubConcurrencia = false
     try {
@@ -890,13 +1315,40 @@ async function intentaSubida(k) {
   repintaDocs()
 }
 
+async function cargaVacantes() {
+  try {
+    const data = await api.vacantes()
+    S.abiertas = data.postulaciones_abiertas === true
+    S.vacantes = Array.isArray(data.vacantes) ? data.vacantes : []
+    if (data.aviso_version) S.avisoVersion = data.aviso_version
+    S.vacantesListas = true
+    S.caido = false
+    S.errCarga = null
+    return true
+  } catch (e) {
+    S.errCarga = e
+    return false
+  }
+}
+
 // ======================= Eventos =======================
+
+// Un puesto por teléfono: quien ya envió en esta visita no empieza otra postulación; se le
+// lleva a sus documentos con el aviso de para qué puesto quedó.
+function empiezaPostulacion(extra) {
+  if (S.enviada && S.token) {
+    S.avisoSegundo = true
+    S.errPost = null
+    return ir('mios')
+  }
+  ir('paso', extra)
+}
 
 const ACCIONES = {
   atras: () => regresar(),
   ver: (el) => ir('detalle', { vacId: el.dataset.id }),
-  libre: () => ir('paso', { vacId: null, paso: 0 }),
-  empezar: () => ir('paso', { paso: 0 }),
+  libre: () => empiezaPostulacion({ vacId: null, paso: 0 }),
+  empezar: () => empiezaPostulacion({ paso: 0 }),
   inicio: () => irInicio(),
   terminar: () => irInicio(),
   regreso: () => {
@@ -915,17 +1367,49 @@ const ACCIONES = {
     S.errPost = null
     pinta(false)
   },
-  recargar: () => location.reload(),
+  // Reintenta dentro de la página: recargar sin señal llevaba a la pantalla de error de Chrome.
+  recargar: async () => {
+    if (S.ocupado) return
+    S.ocupado = true
+    S.err = null
+    pinta(false)
+    const ok = await cargaVacantes()
+    S.ocupado = false
+    if (!ok) {
+      S.err = mensajeError(S.errCarga)
+      pinta(false)
+      return
+    }
+    sigueArranque()
+  },
+  'ver-vacantes': () => {
+    // La vacante ya no está: se quita de la lista y se vuelve a pedir, para no volver a elegirla.
+    S.vacantes = S.vacantes.filter((v) => v.id !== S.vacId)
+    irInicio()
+    cargaVacantes().then((ok) => {
+      if (ok && S.v === 'inicio') pintaVacantes()
+    })
+  },
   siguiente: () => {
     if (S.ocupado) return
     const m = valida()
     if (m) {
-      S.err = m
+      S.err = { ...m, enfocar: true }
       return pinta(false)
     }
     S.err = null
-    if (S.paso === P_EXPERIENCIA) return crearBorrador()
-    if (PASOS[S.paso] === 'enviar') return enviar(false)
+    const p = pasos()[S.paso]
+    const c = S.corrige
+    if (c && c.paso === S.paso && S.paso < P('documentos')) {
+      // Corrigiendo desde «Revisa» sin cambiar nada: no hace falta ir al servidor.
+      if (c.volver === P('enviar') && c.cuerpo === JSON.stringify(cuerpoAlta())) {
+        S.corrige = null
+        return vuelveA(c.volver, null, c.roto)
+      }
+      return crearBorrador()
+    }
+    if (S.paso === P('experiencia')) return crearBorrador()
+    if (p === 'enviar') return enviar(false)
     ir('paso', { paso: S.paso + 1 })
   },
   'enviar-mios': () => {
@@ -935,21 +1419,21 @@ const ACCIONES = {
       return pinta(false)
     }
     if (!S.post.solicitud_completa) {
-      S.err = { texto: 'Sube los dos lados de tu solicitud de empleo para poder enviar.' }
+      S.err = { texto: T.solicitudFalta }
       return pinta(false)
     }
     enviar(true)
   },
   agregar: () => {
-    if (!agregaEmpresa()) {
-      S.err = { texto: 'Escribe el nombre de la empresa.', campo: 'emp' }
+    const r = agregaEmpresa()
+    if (r !== true) {
+      S.err = { texto: 'Escribe el nombre de la empresa.', campo: 'emp', enfocar: true }
       return pinta(false)
     }
     S.err = null
     persiste()
     pinta(false)
-    const f = document.getElementById('f-emp')
-    if (f) f.focus()
+    enfoca(document.getElementById('f-emp'))
   },
   quitar: (el) => {
     S.d.empresas.splice(Number(el.dataset.i), 1)
@@ -958,14 +1442,20 @@ const ACCIONES = {
   },
   subir: (el) => {
     pendienteSubida = { clave: el.dataset.clave, parte: Number(el.dataset.parte) }
+    S.focoDoc = el.dataset.k
+    camara.guardar({ clave: pendienteSubida.clave, parte: pendienteSubida.parte, v: S.v })
     archivoInput.value = ''
     archivoInput.click()
   },
-  reintentar: (el) => intentaSubida(el.dataset.k),
+  reintentar: (el) => {
+    S.focoDoc = el.dataset.k
+    intentaSubida(el.dataset.k)
+  },
   aviso: () => {
     S.hoja = true
+    if (S.corrige) S.corrige.roto = true // apilar la hoja corta el camino de regreso a «Revisa»
     history.pushState(estadoActual(), '')
-    pinta(false)
+    abreHoja()
   },
   cerrar: () => history.back(),
   'cerrar-fondo': (el, e) => {
@@ -974,13 +1464,46 @@ const ACCIONES = {
   entrar: () => {
     if (!S.ocupado) entrar()
   },
-  'ir-fecha': () => {
-    const pasos = S.paso - PASOS.indexOf('nacimiento')
-    if (pasos > 0) history.go(-pasos)
+  // «Corregir …» desde un error: va al paso, marca el campo y, al guardar, sigue desde donde estaba.
+  'ir-paso': (el) => {
+    const destino = P(el.dataset.paso)
+    if (destino < 0 || destino >= S.paso) return
+    const err = S.err && S.err.campoLlegada ? { texto: S.err.texto, campo: S.err.campoLlegada, enfocar: true } : null
+    S.corrige = { paso: destino, volver: S.paso, cuerpo: null }
+    vuelveA(destino, () => {
+      S.err = err
+      pinta(true)
+    })
+  },
+  // «Cambiar» en «Revisa y envía».
+  cambiar: (el) => {
+    const destino = P(el.dataset.paso)
+    if (destino < 0 || destino >= S.paso) return
+    if (el.dataset.paso === 'documentos') return vuelveA(destino)
+    S.corrige = { paso: destino, volver: S.paso, cuerpo: JSON.stringify(cuerpoAlta()) }
+    vuelveA(destino)
   },
   'ir-docs': () => {
-    const pasos = S.paso - P_DOCUMENTOS
-    if (pasos > 0) history.go(-pasos)
+    const pasosAtras = S.paso - P('documentos')
+    if (pasosAtras > 0) history.go(-pasosAtras)
+  },
+  'soy-yo': () => {
+    S.quienOk = true
+    S.tokenPropio = !!S.token
+    const q = S.quien
+    S.quien = null
+    if (q && q.origen === 'token') return reemplaza('mios')
+    const b = borrador.leer()
+    if (b) continuaBorrador(b, null)
+    else reemplaza('inicio')
+  },
+  'otra-persona': () => {
+    const q = S.quien
+    borrador.borrar()
+    tokenGuardado.borrar()
+    Object.assign(S, { token: null, tokenPropio: false, post: null, quien: null, quienOk: true, d: datosVacios(), vacId: null, subidas: {} })
+    if (q && q.origen === 'token') reemplaza('regreso')
+    else reemplaza(S.abiertas ? 'inicio' : 'pausa', { idx: 0 })
   },
 }
 
@@ -1016,10 +1539,31 @@ app.addEventListener('change', (e) => {
     S.err = null
     persiste()
     pinta(false)
+    enfoca(document.getElementById('f-primer'))
     return
   }
   guarda()
   persisteLuego()
+})
+
+// Las listas de la fecha se llenan al tocarlas o al llegarles con el teclado.
+const alTocarLista = (e) => {
+  const s = e.target && e.target.closest && e.target.closest('md-outlined-select[data-lazy]')
+  if (s) llenaOpciones(s)
+}
+app.addEventListener('pointerdown', alTocarLista, true)
+app.addEventListener('focusin', alTocarLista)
+
+// La tecla de acción del teclado («Ir», «Siguiente», Enter) avanza, como el botón del pie.
+// En el cuadro de texto de varias líneas Enter sigue siendo un salto de renglón.
+app.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented) return
+  const campo = e.target && e.target.closest && e.target.closest('md-outlined-text-field')
+  if (!campo || campo.type === 'textarea') return
+  e.preventDefault()
+  guarda()
+  if (S.v === 'regreso') ACCIONES.entrar()
+  else if (S.v === 'paso') ACCIONES.siguiente()
 })
 
 document.addEventListener('keydown', (e) => {
@@ -1027,25 +1571,47 @@ document.addEventListener('keydown', (e) => {
 })
 
 archivoInput.addEventListener('change', () => {
+  camara.borrar()
   const f = archivoInput.files && archivoInput.files[0]
   if (f && pendienteSubida) subir(pendienteSubida.clave, pendienteSubida.parte, f)
   pendienteSubida = null
 })
+// Si el selector se cierra sin elegir (y la página sigue viva), la marca de «cámara» sobra.
+archivoInput.addEventListener('cancel', () => camara.borrar())
+window.addEventListener('focus', () => setTimeout(() => camara.borrar(), 1500))
 
 // ======================= Arranque =======================
 
-function reanuda() {
-  const b = borrador.leer()
-  if (!b || !b.d || b.v !== 'paso') return false
+// Rellena sólo la lista de la portada: el título ya pintado no se toca (es el LCP).
+function pintaVacantes() {
+  const cont = document.getElementById('vacantes')
+  if (!cont) return
+  cont.innerHTML = tarjetasVacantes()
+  cont.removeAttribute('aria-busy')
+}
+
+// Marca junto al documento que la foto no llegó (Android recargó la página al abrir la cámara).
+function marcaCamara(cam) {
+  camara.borrar()
+  if (!cam || !cam.clave) return
+  S.subidas[`${cam.clave}:${cam.parte}`] = { estado: 'error', msg: T.camara, prep: null }
+}
+
+// Reconstruye la pila del borrador (para que «Regresar» recorra los pasos) y lo retoma.
+async function continuaBorrador(b, cam) {
   S.d = { ...datosVacios(), ...b.d }
+  S.dActivo = true
   S.vacId = b.vacId || null
   if (S.vacId && !vacante()) {
-    S.vacId = null
-    return false // la vacante ya no está: se queda con los datos y empieza en el inicio
+    S.vacId = null // la vacante ya no está: se queda con los datos y empieza en el inicio
+    reemplaza(S.abiertas ? 'inicio' : 'pausa', { idx: 0 })
+    return
   }
-  let paso = Math.max(0, Math.min(Number(b.paso) || 0, PASOS.length - 1))
-  if (paso >= P_DOCUMENTOS && !S.token) paso = P_EXPERIENCIA
-  // Se reconstruye la pila para que «Regresar» recorra los pasos anteriores.
+  let paso = pasoDeBorrador(b)
+  if (paso >= P('documentos') && !S.token) paso = P('experiencia')
+  S.v = S.abiertas ? 'inicio' : 'pausa'
+  S.idx = 0
+  history.replaceState(estadoActual(), '')
   if (S.vacId) {
     S.idx += 1
     S.v = 'detalle'
@@ -1057,43 +1623,92 @@ function reanuda() {
     S.paso = i
     history.pushState(estadoActual(), '')
   }
-  return true
+  if (paso >= P('documentos')) {
+    app.innerHTML = V.cargando().html
+    try {
+      S.post = await api.postulacion(S.token)
+      if (S.post.enviada) {
+        S.enviada = true
+        borrador.borrar()
+      }
+    } catch {
+      S.post = null
+    }
+  }
+  if (cam) marcaCamara(cam)
+  pinta(true)
 }
 
-export async function arranca() {
-  S.v = 'cargando'
-  history.replaceState(estadoActual(), '')
-  pinta(false)
-  try {
-    const data = await api.vacantes()
-    S.abiertas = data.postulaciones_abiertas === true
-    S.vacantes = Array.isArray(data.vacantes) ? data.vacantes : []
-    if (data.aviso_version) S.avisoVersion = data.aviso_version
-  } catch {
+// Qué sigue una vez que llegaron las vacantes (al arrancar o tras «Intentar de nuevo»).
+function sigueArranque() {
+  if (S.errCarga) {
     S.caido = true
-    S.v = 'pausa'
+    if (['inicio', 'cargando', 'pausa'].includes(S.v)) {
+      S.v = 'pausa'
+      pinta(true)
+    }
+    return
+  }
+  // El candidato ya se movió (tocó «Ya me postulé» mientras cargaba): no se le interrumpe.
+  if (!['inicio', 'cargando', 'pausa'].includes(S.v)) return
+  const b = borrador.leer()
+  const cam = camInicial
+  camInicial = null
+  if (b && b.v === 'paso' && b.d) {
+    const pasoB = pasoDeBorrador(b)
+    const docsB = listaPasos(b.vacId).indexOf('documentos')
+    const puede = S.abiertas || (pasoB >= docsB && S.token)
+    if (puede) {
+      if (cam && cam.v === 'paso') {
+        // Recarga segundos después de abrir la cámara: es la misma persona.
+        S.quienOk = true
+        S.tokenPropio = !!S.token
+        continuaBorrador(b, cam)
+        return
+      }
+      const nombre = primerNombre(b.d.nombre)
+      if (nombre) {
+        S.quien = { nombre, origen: 'borrador' }
+        S.idx = 0
+        reemplaza('quien')
+        return
+      }
+      continuaBorrador(b, null)
+      return
+    }
+  }
+  if (cam && cam.v === 'mios' && S.token) {
+    S.quienOk = true
+    S.tokenPropio = true
+    marcaCamara(cam)
+    S.v = S.abiertas ? 'inicio' : 'pausa'
+    S.idx = 0
     history.replaceState(estadoActual(), '')
-    pinta(true)
+    S.post = null
+    ir('mios')
+    return
+  }
+  if (S.v === 'inicio' && S.abiertas) {
+    pintaVacantes()
     return
   }
   S.v = S.abiertas ? 'inicio' : 'pausa'
-  history.replaceState(estadoActual(), '')
-  const b = borrador.leer()
-  const puedeReanudar = S.abiertas || (b && b.v === 'paso' && Number(b.paso) >= P_DOCUMENTOS && S.token)
-  if (puedeReanudar && reanuda()) {
-    if (S.paso >= P_DOCUMENTOS) {
-      try {
-        S.post = await api.postulacion(S.token)
-        if (S.post.enviada) {
-          S.enviada = true
-          borrador.borrar()
-        }
-      } catch {
-        S.post = null
-      }
-    }
-    pinta(true)
-    return
-  }
   pinta(true)
+}
+
+export async function arranca() {
+  // Avisa al guion de arranque de index.html que el JS sí corrió (si no, a los 15 s muestra un aviso).
+  window.__empleosVivo = true
+  if (window.__empleosSinSoporte) return
+  const b = borrador.leer()
+  const cam = camara.leer()
+  camInicial = cam
+  // Sin nada que retomar, la portada se pinta ya y la lista llega después: el título no espera
+  // a la red (es el elemento LCP).
+  const directo = !(b && b.v === 'paso') && !(cam && cam.v === 'mios' && S.token)
+  S.v = directo ? 'inicio' : 'cargando'
+  history.replaceState(estadoActual(), '')
+  pinta(directo)
+  await cargaVacantes()
+  sigueArranque()
 }

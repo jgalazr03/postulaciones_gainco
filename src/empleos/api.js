@@ -6,11 +6,12 @@ const BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '')
 const MOCK = import.meta.env.VITE_EMPLEOS_MOCK === '1'
 
 export class ErrorApi extends Error {
-  constructor(status, code, message, field) {
+  constructor(status, code, message, field, issue) {
     super(message || code || `HTTP ${status}`)
     this.status = status
     this.code = code || null
     this.field = field || null
+    this.issue = issue || null // código de Zod del primer problema (p. ej. `unrecognized_keys`)
   }
   get sinConexion() {
     return this.status === 0
@@ -30,11 +31,16 @@ async function obtenerTransporte() {
   return transporte
 }
 
-function interpreta(status, cuerpo) {
+// El 400 de Zod trae `details.issues[]` con `path` ('telefono', 'experiencia_laboral.0.empresa');
+// un `ValidationError` del handler trae `details.field`. Las dos formas dan `field`.
+export function interpreta(status, cuerpo) {
   if (status >= 200 && status < 300 && cuerpo && cuerpo.ok !== false) return cuerpo.data
   const e = (cuerpo && cuerpo.error) || {}
-  const campo = e.field || (e.details && e.details.field) || (Array.isArray(e.details) && e.details[0] && (e.details[0].field || e.details[0].path)) || null
-  throw new ErrorApi(status, e.code, e.message, Array.isArray(campo) ? campo.join('.') : campo)
+  const det = e.details || {}
+  const primero = Array.isArray(det.issues) ? det.issues[0] : Array.isArray(det) ? det[0] : null
+  let campo = e.field || det.field || (primero && (primero.path || primero.field)) || null
+  if (Array.isArray(campo)) campo = campo.join('.')
+  throw new ErrorApi(status, e.code, e.message, campo, primero && primero.code)
 }
 
 async function pedirReal(metodo, ruta, json) {

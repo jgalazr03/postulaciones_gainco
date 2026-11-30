@@ -14,10 +14,45 @@ export class ErrorArchivo extends Error {
   }
 }
 
-const esPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')
+export const esPdf = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '')
+
+// Medidas con <img>: el navegador lee el encabezado sin decodificar la foto entera.
+function dimensiones(file) {
+  return new Promise((resolve) => {
+    let url
+    try {
+      url = URL.createObjectURL(file)
+    } catch {
+      resolve(null)
+      return
+    }
+    const img = new Image()
+    img.onload = () => {
+      URL.revokeObjectURL(url)
+      resolve(img.naturalWidth && img.naturalHeight ? { w: img.naturalWidth, h: img.naturalHeight } : null)
+    }
+    img.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(null)
+    }
+    img.src = url
+  })
+}
 
 async function decodifica(file) {
   if (typeof createImageBitmap === 'function') {
+    // Una foto de 50 MP decodificada completa son ~200 MB de memoria y en gama baja la pestaña
+    // se cae. Se pide el bitmap ya reducido; con un solo lado el otro se escala proporcional,
+    // así la proporción sale bien aunque el navegador aplique la orientación EXIF antes o después.
+    const dim = await dimensiones(file)
+    if (dim && Math.max(dim.w, dim.h) > LADO) {
+      const lado = dim.w >= dim.h ? { resizeWidth: LADO } : { resizeHeight: LADO }
+      try {
+        return await createImageBitmap(file, { imageOrientation: 'from-image', resizeQuality: 'medium', ...lado })
+      } catch {
+        /* navegador sin opciones de tamaño: sigue el camino de siempre */
+      }
+    }
     try {
       return await createImageBitmap(file, { imageOrientation: 'from-image' })
     } catch {
@@ -65,7 +100,10 @@ async function reduce(file) {
 export async function preparaArchivo(file) {
   if (esPdf(file)) {
     if (file.size > MAX_BYTES) throw new ErrorArchivo('MUY_GRANDE')
-    return { blob: file, nombre: file.name || 'documento.pdf', esPdf: true }
+    // Algunos gestores de archivos de Android entregan el PDF sin tipo: se mandaría como
+    // `application/octet-stream` y el servidor lo rechazaría como «no es PDF».
+    const blob = file.type ? file : new Blob([file], { type: 'application/pdf' })
+    return { blob, nombre: file.name || 'documento.pdf', esPdf: true }
   }
   let blob = null
   try {

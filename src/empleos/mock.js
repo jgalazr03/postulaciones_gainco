@@ -7,11 +7,20 @@
 // acceso y en cada retoma; la pausa sólo apaga el alta; `partes_requeridas` baja a 1 con un
 // PDF en la parte 1; errores de subida 400 (FILE_UPLOAD_ERROR, BUSINESS_RULE_VIOLATION).
 //
+// Alta con `token` (ARREGLOS-CONTRATO.md §1): con el token vivo de un borrador NO enviado se
+// reescribe ESA postulación, teléfono y fecha incluidos (409 si el teléfono nuevo es de otra
+// postulación viva). Token desconocido, enviado o descartado: se ignora y sigue por teléfono.
+//
+// Los errores de validación salen con la forma del servidor real (`details.issues[].path`)
+// y pasan por el mismo `interpreta` que las respuestas de verdad.
+//
 // Escenarios por query string (sólo aquí): ?mock=cerrado (postulaciones_abiertas=false),
 // ?mock=caido (el servidor no responde), ?mock=limite (429 en los POST),
-// ?mock=fallasubida (la primera subida de cada parte se cae por red).
+// ?mock=fallasubida (la primera subida de cada parte se cae por red),
+// ?mock=viejo (servidor de antes del arreglo: `token` en el alta da 400 por clave desconocida),
+// ?mock=error500 (el alta contesta 503 sin código de pausa).
 
-import { ErrorApi } from './api.js'
+import { ErrorApi, interpreta } from './api.js'
 
 const AVISO_VERSION = '2026-11-30'
 const CIUDADES = ['Monterrey', 'Saltillo', 'Monclova']
@@ -87,7 +96,16 @@ function guardaDb(db) {
 const falla = (status, code, message, field) => {
   throw new ErrorApi(status, code, message, field)
 }
-const invalido = (message, field) => falla(400, 'VALIDATION_ERROR', message, field)
+// 400 como lo arma `errorHandler` del servidor para un ZodError (o un ValidationError con `field`).
+const invalido = (message, path = '', issueCode = 'custom') =>
+  interpreta(400, {
+    ok: false,
+    error: {
+      code: 'VALIDATION_ERROR',
+      message: path ? `${path}: ${message}` : message,
+      details: { issues: [{ path, field: path ? path.split('.').pop() : null, message, code: issueCode }], total: 1 },
+    },
+  })
 
 function hoyMexico() {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -129,32 +147,40 @@ function vista(p) {
 }
 
 const PERMITIDAS = ['vacante_id', 'puesto_interes_otro', 'ciudad_interes', 'nombre', 'telefono', 'fecha_nacimiento',
-  'primer_empleo', 'experiencia_laboral', 'experiencia_anios', 'experiencia_detalle', 'acepta_aviso', 'aviso_version', 'website']
+  'primer_empleo', 'experiencia_laboral', 'experiencia_anios', 'experiencia_detalle', 'acepta_aviso', 'aviso_version', 'website', 'token']
+
+// Mismos mínimos y máximos que `empleos.schema.js` (texto recortado y con espacios colapsados).
+const largo = (s) => String(s).trim().replace(/\s+/g, ' ').length
+const textoOk = (s, min, max) => typeof s === 'string' && largo(s) >= min && largo(s) <= max
 
 function validaAlta(b) {
   if (!b || typeof b !== 'object') invalido('Cuerpo inválido')
-  const sobra = Object.keys(b).filter((k) => !PERMITIDAS.includes(k))
-  if (sobra.length) invalido(`Campos no permitidos: ${sobra.join(', ')}`)
+  const permitidas = escenario() === 'viejo' ? PERMITIDAS.filter((k) => k !== 'token') : PERMITIDAS
+  const sobra = Object.keys(b).filter((k) => !permitidas.includes(k))
+  if (sobra.length) invalido(`Unrecognized key: "${sobra[0]}"`, '', 'unrecognized_keys')
+  if (b.token !== undefined && typeof b.token !== 'string') invalido('Token inválido', 'token')
   if (b.vacante_id !== undefined) {
-    if (!VACANTES.some((v) => v.id === b.vacante_id)) invalido('Esa vacante ya no está disponible', 'vacante_id')
+    if (!VACANTES.some((v) => v.id === b.vacante_id)) falla(400, 'VALIDATION_ERROR', 'Esa vacante ya no está disponible', 'vacante_id')
   } else {
-    if (typeof b.puesto_interes_otro !== 'string' || !b.puesto_interes_otro.trim()) invalido('puesto_interes_otro requerido')
-    if (!CIUDADES.includes(b.ciudad_interes)) invalido('ciudad_interes inválida')
+    if (!textoOk(b.puesto_interes_otro, 2, 120)) invalido('Puesto: escribe al menos 2 caracteres', 'puesto_interes_otro')
+    if (!CIUDADES.includes(b.ciudad_interes)) invalido('Elige Monterrey, Saltillo o Monclova', 'ciudad_interes')
   }
-  if (typeof b.nombre !== 'string' || b.nombre.trim().length < 3) invalido('nombre requerido')
-  if (typeof b.telefono !== 'string' || !/^\d{10}$/.test(b.telefono)) invalido('telefono debe tener 10 dígitos')
-  if (!fechaOk(b.fecha_nacimiento)) invalido('fecha_nacimiento inválida')
-  if (typeof b.primer_empleo !== 'boolean') invalido('primer_empleo requerido')
-  if (!Array.isArray(b.experiencia_laboral)) invalido('experiencia_laboral requerido')
-  for (const x of b.experiencia_laboral) {
-    if (!x || typeof x.empresa !== 'string' || !x.empresa.trim() || !TIEMPOS.includes(x.tiempo) || Object.keys(x).length !== 2)
-      invalido('experiencia_laboral inválida')
-  }
-  if (!b.primer_empleo && b.experiencia_laboral.length < 1) invalido('experiencia_laboral requiere al menos una empresa')
-  if (!ANIOS.includes(b.experiencia_anios)) invalido('experiencia_anios inválido')
-  if (typeof b.experiencia_detalle !== 'string' || b.experiencia_detalle.trim().length < 3) invalido('experiencia_detalle muy corto')
-  if (b.acepta_aviso !== true) invalido('acepta_aviso debe ser true')
-  if (typeof b.aviso_version !== 'string' || !b.aviso_version) invalido('aviso_version requerido')
+  if (!textoOk(b.nombre, 3, 200)) invalido('Nombre: escribe al menos 3 caracteres', 'nombre')
+  // libphonenumber: un celular de México no empieza con 0 ni con 1.
+  if (typeof b.telefono !== 'string' || !/^[2-9]\d{9}$/.test(b.telefono)) invalido('Número de teléfono móvil mexicano inválido', 'telefono')
+  if (!fechaOk(b.fecha_nacimiento)) invalido('La fecha de nacimiento no es válida', 'fecha_nacimiento')
+  if (typeof b.primer_empleo !== 'boolean') invalido('primer_empleo requerido', 'primer_empleo')
+  if (!Array.isArray(b.experiencia_laboral)) invalido('experiencia_laboral requerido', 'experiencia_laboral')
+  if (b.experiencia_laboral.length > 10) invalido('Máximo 10 empresas', 'experiencia_laboral')
+  b.experiencia_laboral.forEach((x, i) => {
+    if (!x || !textoOk(x.empresa, 2, 120)) invalido('Empresa: escribe al menos 2 caracteres', `experiencia_laboral.${i}.empresa`)
+    if (!TIEMPOS.includes(x.tiempo) || Object.keys(x).length !== 2) invalido('experiencia_laboral inválida', `experiencia_laboral.${i}`)
+  })
+  if (!b.primer_empleo && b.experiencia_laboral.length < 1) invalido('Escribe al menos una empresa', 'experiencia_laboral')
+  if (!ANIOS.includes(b.experiencia_anios)) invalido('experiencia_anios inválido', 'experiencia_anios')
+  if (!textoOk(b.experiencia_detalle, 3, 2000)) invalido('Qué sabes hacer: entre 3 y 2000 caracteres', 'experiencia_detalle')
+  if (b.acepta_aviso !== true) invalido('Debes aceptar el aviso de privacidad', 'acepta_aviso')
+  if (typeof b.aviso_version !== 'string' || !b.aviso_version) invalido('Falta la versión del aviso', 'aviso_version')
   if (edad(b.fecha_nacimiento) < 18) falla(422, 'EDAD_MINIMA', 'Debes tener al menos 18 años')
 }
 
@@ -187,15 +213,26 @@ export function crearMock() {
     }
 
     if (metodo === 'POST' && ruta === '/api/public/empleos/postulaciones') {
+      if (esc === 'error500') falla(503, null, 'Service Unavailable')
       if (!abiertas) falla(503, 'POSTULACIONES_PAUSADAS', 'Postulaciones en pausa')
       if (json && json.website) return { token: nuevoToken(), postulacion: vista({ nombre: json.nombre || 'x', puesto: '', archivos: {} }) }
       validaAlta(json)
-      const existente = db.postulaciones.find((p) => p.telefono === json.telefono)
       const datos = {
         nombre: json.nombre.trim(), fecha_nacimiento: json.fecha_nacimiento,
-        puesto: json.vacante_id ? VACANTES.find((v) => v.id === json.vacante_id).puesto : json.puesto_interes_otro.trim(),
+        puesto: json.vacante_id ? VACANTES.find((v) => v.id === json.vacante_id).titulo : json.puesto_interes_otro.trim(),
         cuerpo: json,
       }
+      // S-B1: el token del propio borrador es la credencial para reescribir teléfono y fecha.
+      const propia = json.token ? db.postulaciones.find((p) => p.token === json.token && !p.enviada_at) : null
+      if (propia) {
+        if (db.postulaciones.some((p) => p !== propia && p.telefono === json.telefono))
+          falla(409, 'POSTULACION_YA_EXISTE', 'Ya existe una postulación con este teléfono')
+        Object.assign(propia, datos, { telefono: json.telefono })
+        propia.token = nuevoToken()
+        guardaDb(db)
+        return { token: propia.token, postulacion: vista(propia) }
+      }
+      const existente = db.postulaciones.find((p) => p.telefono === json.telefono)
       if (existente) {
         if (existente.fecha_nacimiento !== json.fecha_nacimiento)
           falla(409, 'POSTULACION_YA_EXISTE', 'Ya existe una postulación con este teléfono')
@@ -258,7 +295,8 @@ export function crearMock() {
     if (archivo.size > MAX_BYTES) falla(400, 'FILE_UPLOAD_ERROR', 'El archivo pesa más de 10 MB')
     const tipo = await tipoPorContenido(archivo)
     if (!tipo) invalido('Sólo JPEG, PNG, WebP o PDF')
-    if ((p.subidas || 0) >= TOPE_SUBIDAS) falla(400, 'BUSINESS_RULE_VIOLATION', 'Tope de archivos alcanzado')
+    if ((p.subidas || 0) >= TOPE_SUBIDAS)
+      falla(400, 'BUSINESS_RULE_VIOLATION', 'Ya subiste demasiados archivos en esta postulación. Pide ayuda en la oficina.')
     p.subidas = (p.subidas || 0) + 1
     p.archivos[`${c.clave}:${parte}`] = { pdf: tipo === 'application/pdf', bytes: archivo.size }
     guardaDb(db)

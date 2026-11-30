@@ -11,6 +11,9 @@
  * `@layer` en este archivo.
  */
 @import '@fontsource-variable/roboto-flex';
+/* Outfit (títulos) desde el propio sitio: la hoja de Google Fonts bloqueaba toda la pintura. */
+@import '@fontsource/outfit/latin-600.css';
+@import '@fontsource/outfit/latin-700.css';
 
 :root {
   color-scheme: light;
@@ -287,6 +290,17 @@ p {
   width: 100%;
 }
 
+/* Con la letra grande del teléfono, una etiqueta larga parte en dos renglones en lugar de
+   cortarse con «…» (los botones de @material/web traen `nowrap` en el host; afuera gana). */
+md-filled-button,
+md-filled-tonal-button,
+md-text-button {
+  white-space: normal;
+  text-wrap: wrap;
+  text-align: center;
+  max-width: 100%;
+}
+
 h1 {
   font-family: var(--md-ref-typeface-brand);
   font-weight: 700;
@@ -349,6 +363,7 @@ md-text-button svg {
 /* ---------- Tarjeta de vacante (M3 outlined card + state layer) ---------- */
 .tarjeta {
   position: relative;
+  flex-wrap: wrap;
   appearance: none;
   font: inherit;
   color: inherit;
@@ -419,10 +434,19 @@ md-text-button svg {
   font-size: 15px;
 }
 
+/* El sueldo va a todo el ancho bajo el título (a 360 px junto al ícono se partía en 3 renglones). */
 .tarjeta .pago {
+  flex-basis: 100%;
   font-weight: 700;
   color: var(--gx-exito);
   font-size: 16px;
+  margin-top: -4px;
+}
+
+.vacantes {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .tarjeta .flecha {
@@ -757,6 +781,54 @@ md-outlined-select {
   overflow: hidden;
 }
 
+/* ---------- «Revisa y envía»: dato + «Cambiar» por renglón ---------- */
+.revisa > div {
+  align-items: center;
+  padding-right: 4px;
+}
+
+.revisa .rv {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.revisa .dt {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 15px;
+}
+
+.revisa .dd {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.revisa .dd small {
+  display: block;
+  font-weight: 400;
+  font-size: 15px;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.revisa md-text-button {
+  flex: none;
+}
+
+/* Error en un grupo de opciones o en una casilla: contorno rojo de M3 (el texto va en el aviso). */
+.opciones.error .opcion {
+  border: 2px solid var(--md-sys-color-error);
+  padding-left: 5px;
+}
+
+.aviso-caja.error,
+.casilla.error {
+  outline: 2px solid var(--md-sys-color-error);
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+
 /* ---------- Mensajes ---------- */
 .error {
   scroll-margin-top: 96px;
@@ -1032,6 +1104,11 @@ md-outlined-select {
   height: 36px;
 }
 
+.cargando.chico {
+  flex: none;
+  padding: 24px 16px;
+}
+
 .cargando {
   flex: 1;
   display: flex;
@@ -1075,4 +1152,9 @@ md-filled-button.whatsapp {
   --md-filled-button-with-leading-icon-leading-space: 14px;
   --md-filled-button-with-leading-icon-trailing-space: 14px;
   --md-filled-button-icon-size: 20px;
+}
+
+md-filled-button md-circular-progress {
+  --md-circular-progress-size: 22px;
+  --md-circular-progress-active-indicator-color: currentColor;
 }
