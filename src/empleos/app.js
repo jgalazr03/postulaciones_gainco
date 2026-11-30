@@ -76,6 +76,8 @@ const puestoTexto = () => {
   const v = vacante()
   return v ? v.puesto : S.d.puestoLibre || 'el puesto'
 }
+// `sueldo_desde`: el sueldo publicado es el mínimo («Desde $5,400 libres a la semana»).
+const sueldoTexto = (v) => `${v.sueldo_desde === true ? 'Desde ' : ''}${pesos(v.sueldo_semanal_neto)} libres a la semana`
 const lugar = (v, extra) => [v.planta, v.ciudad, extra].filter(Boolean).join(' · ')
 
 // ======================= Historial =======================
@@ -178,7 +180,7 @@ function proceso(hecho, probeta) {
   const p = [
     ['telefono', 'Te postulas aquí', 'Mandas tus datos y tu solicitud desde tu teléfono.'],
     ['edificio', 'Te citamos en la oficina', 'Revisamos tus datos y te llamamos para que lleves tu papelería.'],
-    ['casco', 'Tomas el curso de seguridad', probeta ? 'Te decimos qué día te toca. Si hace falta, también haces probeta.' : 'Te decimos qué día te toca.'],
+    ['casco', 'Tomas el curso de seguridad', probeta ? 'Te decimos qué día te toca. También haces probeta: te damos la fecha cuando validemos tu postulación.' : 'Te decimos qué día te toca.'],
     ['contrato', 'Te contratamos', 'Al aprobar el curso, formalizamos tu contratación.'],
   ]
   return `<ol class="pasos">${p
@@ -355,7 +357,7 @@ const V = {
       .map(
         (v) => `<button type="button" class="tarjeta" data-a="ver" data-id="${esc(v.id)}"><md-ripple></md-ripple>${icono(v)}
         <span class="cuerpo"><span class="puesto">${esc(nombreVacante(v))}</span><span class="lugar">${esc(lugar(v, turnoTexto(v.turno)))}</span>
-        ${v.sueldo_semanal_neto != null ? `<span class="pago">${pesos(v.sueldo_semanal_neto)} libres a la semana</span>` : ''}</span>
+        ${v.sueldo_semanal_neto != null ? `<span class="pago">${sueldoTexto(v)}</span>` : ''}</span>
         <span class="flecha">${UI.siguiente}</span></button>`,
       )
       .join('')
@@ -374,7 +376,7 @@ const V = {
     const v = vacante()
     const per = v.bonos_periodo || 'semana'
     const filas = []
-    if (v.sueldo_semanal_neto != null) filas.push(['Sueldo', `${pesos(v.sueldo_semanal_neto)} libres a la semana`, 'dinero'])
+    if (v.sueldo_semanal_neto != null) filas.push(['Sueldo', sueldoTexto(v), 'dinero'])
     if (v.bono_transporte != null) {
       filas.push(['Bono de transporte', `${pesos(v.bono_transporte)} ${PERIODO[per]}<small>${esc(v.bono_transporte_condicion || `Si no faltas ${EN_PERIODO[per]}`)}</small>`])
     }
@@ -382,18 +384,18 @@ const V = {
       filas.push(['Bono de asistencia', `${pesos(v.bono_asistencia)} ${PERIODO[per]}${v.bono_asistencia_condicion ? `<small>${esc(v.bono_asistencia_condicion)}</small>` : ''}`])
     }
     if (v.turno) filas.push(['Turno', esc(turnoTexto(v.turno))])
-    if (v.horario) filas.push(['Horario', esc(v.horario)])
+    if (v.horario) filas.push(['Horario', esc(v.horario), v.horario.length > 28 ? 'largo' : ''])
     const vigente = fechaLarga(v.vigente_al)
     const linea =
       v.sueldo_semanal_neto != null
-        ? `Es lo que recibes por semana completa, ya con IMSS e impuestos. Puede bajar si tienes descuentos personales, como Infonavit o pensión.${vigente ? ` Vigente al ${vigente}.` : ''}`
+        ? `${v.sueldo_desde ? 'Es lo mínimo que recibes' : 'Es lo que recibes'} por semana completa, ya con IMSS e impuestos. Puede bajar si tienes descuentos personales, como Infonavit o pensión.${vigente ? ` Vigente al ${vigente}.` : ''}`
         : vigente
           ? `Vigente al ${vigente}.`
           : ''
     return {
       html: `${barra('Vacante')}<main class="contenido">
         <div class="cabeza-vacante">${icono(v, true)}<div><h1 tabindex="-1">${esc(nombreVacante(v))}</h1><p class="sub">${esc(lugar(v))}</p></div></div>
-        ${filas.length ? `<dl class="datos">${filas.map((f) => `<div><dt>${f[0]}</dt><dd class="${f[2] || ''}">${f[1]}</dd></div>`).join('')}</dl>` : ''}
+        ${filas.length ? `<dl class="datos">${filas.map((f) => `<div class="${f[2] === 'largo' ? 'apilado' : ''}"><dt>${f[0]}</dt><dd class="${f[2] || ''}">${f[1]}</dd></div>`).join('')}</dl>` : ''}
         ${linea ? `<p class="ayuda" style="margin-top:-6px">${linea}</p>` : ''}
         ${v.requisitos && v.requisitos.length ? `<h2>Lo que necesitas</h2><ul class="lista">${v.requisitos.map((r) => `<li>${UI.ok}<span>${esc(r)}</span></li>`).join('')}</ul>` : ''}
         <h2>Lo que ofrecemos</h2><div class="ofrece">${OFRECE.map((o) => `<div>${DIBUJOS[o[0]]}<span>${o[1]}</span></div>`).join('')}</div>

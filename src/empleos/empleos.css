@@ -483,6 +483,20 @@ md-text-button svg {
   overflow-wrap: anywhere;
 }
 
+/* Un valor largo (horario) pasa abajo de su etiqueta y usa todo el ancho. */
+.datos > div.apilado {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.datos > div.apilado dt {
+  max-width: none;
+}
+
+.datos > div.apilado dd {
+  text-align: left;
+}
+
 .datos dd small {
   display: block;
   font-weight: 400;
