@@ -2,34 +2,42 @@
 <html lang="es-MX">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <!-- interactive-widget: en Chrome Android el teclado encoge la página y el botón del pie sube con él. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta name="theme-color" content="#ffffff" />
   <title>Empleos GAINCO · Postúlate</title>
   <meta name="description" content="Vacantes en planta en Monterrey, Saltillo y Monclova, con pago cada semana. Postúlate desde tu teléfono." />
 
-  <!-- OG tags para WhatsApp / Facebook -->
+  <!-- OG tags para WhatsApp / Facebook (URL absoluta: los rastreadores no resuelven rutas relativas) -->
   <meta property="og:title" content="Trabaja con GAINCO — Postúlate aquí" />
   <meta property="og:description" content="Vacantes en planta en Monterrey, Saltillo y Monclova, con pago cada semana." />
-  <meta property="og:image" content="/og-image.png" />
+  <meta property="og:url" content="https://empleos.gainco.mx/" />
+  <meta property="og:image" content="https://empleos.gainco.mx/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="GAINCO · Trabajo en planta, con pago cada semana" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="es_MX" />
+  <meta name="twitter:card" content="summary_large_image" />
 
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
+  <!-- vite.config.js agrega aquí el preconnect a la API (sólo en el build contra el servidor real). -->
   <style>
     /* Lo mínimo para que la primera pintura (antes del JS) no salga en blanco. */
     body { margin: 0; background: #eceef4; font-family: Roboto, system-ui, sans-serif; color: #191c20; }
     .arranque { max-width: 480px; min-height: 100vh; margin: 0 auto; background: #f8f9ff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; padding: 24px 16px; box-sizing: border-box; }
     .arranque img { width: 180px; height: auto; }
     .arranque p { margin: 0; font-size: 17px; color: #42474e; }
+    .arranque .titulo { font-size: 22px; font-weight: 700; color: #191c20; line-height: 1.25; }
+    .arranque .accion { display: block; box-sizing: border-box; width: 100%; min-height: 56px; padding: 14px 24px; border: 0; border-radius: 28px; font: 600 18px/1.4 Roboto, system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+    .arranque .principal { background: #33618d; color: #ffffff; }
+    .arranque .secundaria { background: #d6e4f7; color: #3b4857; }
   </style>
 </head>
 <body>
   <div id="app">
-    <div class="arranque">
-      <img src="/logo-gainco-color.svg" alt="GAINCO" />
+    <div class="arranque" id="arranque">
+      <img src="/logo-gainco-color.svg" alt="GAINCO" width="180" height="39" />
       <p>Cargando vacantes…</p>
       <noscript><p>Para postularte necesitas abrir esta página en Chrome con JavaScript activado.</p></noscript>
     </div>
@@ -38,6 +46,48 @@
        ofrece cámara, galería o archivos (la solicitud puede venir en PDF por WhatsApp). -->
   <input type="file" id="archivo" accept="image/*,application/pdf" hidden />
   <div id="anuncio" class="oculto-visual" aria-live="polite"></div>
+  <!-- Plan B sin módulos (ES5): si el navegador no tiene lo que usa la página (piso real:
+       Chrome/WebView 99, iOS 16.4) o el JS no arrancó en 15 s, «Cargando vacantes…» se cambia
+       por un aviso con «Intentar de nuevo» y el WhatsApp. `arranca()` pone `__empleosVivo`. -->
+  <script>
+    (function () {
+      var WA = '__CONTACTO_WHATSAPP__';
+      var wa = WA.indexOf('__') === 0 ? '' : WA.replace(/\D/g, '');
+      function soporta() {
+        try {
+          return 'attachInternals' in HTMLElement.prototype &&
+            typeof window.CSSLayerBlockRule !== 'undefined' &&
+            !!(window.CSS && CSS.supports && CSS.supports('selector(:is(a))'));
+        } catch (e) {
+          return false;
+        }
+      }
+      function aviso(sinSoporte) {
+        if (window.__empleosVivo && !sinSoporte) return;
+        var caja = document.getElementById('arranque');
+        if (!caja) return;
+        var html = '<img src="/logo-gainco-color.svg" alt="GAINCO" width="180" height="39" />';
+        if (sinSoporte) {
+          html += '<p class="titulo">Esta página no abre en el navegador de tu teléfono</p>' +
+            '<p>Prueba con Chrome actualizado' + (wa ? ' o escríbenos por WhatsApp y te ayudamos' : '') + '.</p>';
+        } else {
+          html += '<p class="titulo">La página está tardando en abrir</p>' +
+            '<p>Puede ser la señal de tu teléfono. Prueba de nuevo' + (wa ? ' o escríbenos por WhatsApp y te ayudamos' : '') + '.</p>';
+        }
+        html += '<button type="button" class="accion principal" onclick="location.reload()">Intentar de nuevo</button>';
+        if (wa) html += '<a class="accion secundaria" href="https://wa.me/' + wa + '" target="_blank" rel="noopener">Escríbenos por WhatsApp</a>';
+        caja.innerHTML = html;
+      }
+      window.__empleosAviso = aviso;
+      if (!soporta()) {
+        window.__empleosSinSoporte = true;
+        aviso(true);
+      } else {
+        setTimeout(function () { aviso(false); }, 15000);
+      }
+    })();
+  </script>
+  <script nomodule>window.__empleosSinSoporte = true; window.__empleosAviso && window.__empleosAviso(true);</script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>
