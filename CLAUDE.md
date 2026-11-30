@@ -35,7 +35,8 @@ No hay tests ni linter configurado. No hay TypeScript.
 - **Tailwind CSS v4** vía `@tailwindcss/vite` — desde la reescritura de 2026-11-30 ninguna página lo importa (el plugin queda en `vite.config.js` sin efecto).
 - **`@material/web` 2.5.0** — sólo `index.html` (decisión del dueño para el sitio de empleos; ver «Dos sistemas de diseño»).
 - **`@fontsource-variable/roboto-flex`** — tipografía de Android, self-hosted; la usan las dos páginas.
-- **`serve`** para servir el build en runtime (Railway).
+- **`@fontsource/outfit`** — títulos del sitio de empleos (sólo latin 600 y 700), self-hosted desde 2026-11-30: la hoja de Google Fonts bloqueaba la primera pintura (con la hoja retrasada 8 s, pantalla en blanco 9 s).
+- **`serve`** para servir el build en runtime (Railway). `public/serve.json` (Vite lo copia a `dist/`, y `serve` lo lee de ahí): `Cache-Control: public, max-age=31536000, immutable` para `/assets/**` (llevan hash) y `no-cache` para los HTML.
 
 ## Dos sistemas de diseño
 
@@ -79,7 +80,7 @@ VITE_EMPLEOS_MOCK=                                # sólo desarrollo: 1 = servid
 
 Por la misma razón `vercel.json` ya no lleva `rewrites`; lleva `cleanUrls: true`.
 
-El sitio no usa `pushState` ni hash routing, así que el modo SPA nunca hizo falta. Comportamiento correcto, verificable con `npm run build && PORT=4178 npm start`:
+El sitio de empleos SÍ usa `pushState`, pero siempre con la misma URL (`history.pushState(estado, '')`): cada paso es una entrada del historial sin cambiar de ruta, así que el modo SPA sigue sin hacer falta. Comportamiento correcto, verificable con `npm run build && PORT=4178 npm start`:
 
 | Ruta | Debe servir |
 |---|---|
@@ -90,13 +91,27 @@ El sitio no usa `pushState` ni hash routing, así que el modo SPA nunca hizo fal
 ## Estructura del código
 
 **Postulación / sitio de empleos** (prototipo aprobado y contrato: `Suite/.agent-workspace/empleos-publico/`):
-- `index.html` — cascarón (pantalla de arranque, `<input type=file>` único sin `capture`, región `aria-live`)
+- `index.html` — cascarón (pantalla de arranque, `<input type=file>` único sin `capture`, región `aria-live`) y un **guion clásico ES5 en línea + `<script nomodule>`**: si el navegador no tiene lo que la página usa (piso abajo) muestra de inmediato «Esta página no abre en el navegador de tu teléfono»; si el JS no arrancó en 15 s, «La página está tardando en abrir». Los dos con «Intentar de nuevo» y el WhatsApp de `VITE_CONTACT_WHATSAPP`. `arranca()` pone `window.__empleosVivo`
+- `vite.config.js` — además de las entradas, el plugin `empleos-html` mete el WhatsApp en ese guion y, en el build contra el servidor real (`VITE_API_BASE` con `http(s)` y sin simulado), un `preconnect` a la API y un `preload` de `/vacantes` (el `fetch` lo reutiliza: verificado que al servidor le llega una sola petición)
 - `src/main.js` — importa los componentes de `@material/web` y arranca
-- `src/empleos/app.js` — estado, vistas y navegación: cada pantalla y cada paso es una entrada del historial (misma URL), así el gesto atrás de Android retrocede un paso. `pinta()` decide qué se ve
-- `src/empleos/api.js` — cliente de `/api/public/empleos/*`; `mock.js` es el servidor simulado (`VITE_EMPLEOS_MOCK=1`, fuera del build de producción; escenarios `?mock=cerrado|caido|limite|fallasubida`)
-- `src/empleos/archivos.js` — fotos a JPEG (lado mayor 2000 px, 0.8), PDF tal cual, tope 10 MB
+- `src/empleos/app.js` — estado, vistas y navegación: cada pantalla y cada paso es una entrada del historial (misma URL), así el gesto atrás de Android retrocede un paso. `pinta()` decide qué se ve y, si la vista normalizada no es la de la entrada, la corrige con `replaceState`; cada entrada lleva el id de la carga y las de una carga anterior no se aceptan (atrás desde el inicio sale del sitio). La portada pinta su encabezado sin esperar a `/vacantes` (es el LCP); la lista llega después en `#vacantes`
+- `src/empleos/api.js` — cliente de `/api/public/empleos/*`; `interpreta()` saca el campo del 400 de Zod (`details.issues[0].path`). `mock.js` es el servidor simulado (`VITE_EMPLEOS_MOCK=1`, fuera del build de producción; escenarios `?mock=cerrado|caido|limite|fallasubida|viejo|error500`; `viejo` = servidor anterior al alta con `token`)
+- `src/empleos/archivos.js` — fotos a JPEG (lado mayor 2000 px, 0.8; las grandes se piden a `createImageBitmap` ya reducidas), PDF tal cual (si llega sin tipo se le pone `application/pdf`), tope 10 MB
 - `src/empleos/iconos/` — un archivo por clave de puesto (`soldador.svg`…); se reemplazan por archivo (SVG o PNG) sin tocar código
-- Token y borrador en `localStorage` (`gainco_empleos_*`); el servidor ROTA el token en cada acceso/retoma: siempre se guarda el último
+- `public/og-image.png` — vista previa de WhatsApp/Facebook, 1200×630 (`og:image` con URL absoluta). El `.gitignore` ignora `*.png`: se agrega con `git add -f`
+- Token y borrador en `localStorage` (`gainco_empleos_*`); el servidor ROTA el token en cada acceso/retoma: siempre se guarda el último. El borrador caduca a los 30 días (`guardadoEl`). La marca de «abrí la cámara» va en `sessionStorage` (si Android recarga la pestaña al volver de la cámara, el sitio regresa a esa vista y lo dice junto al documento)
+
+### Decisiones del sitio de empleos (revisión de UX 2026-11-30; no revertir sin leer `Suite/.agent-workspace/empleos-publico/REVISION-UX.md`)
+
+- **El alta manda `token` cuando ya hay uno de quien está usando la página** (lo creó o lo confirmó en esta visita): el servidor reescribe ESA postulación, teléfono y fecha incluidos, en vez de compararlos (corregir la fecha desde «Revisa» daba 409 y corregir el teléfono creaba otra postulación). Contra un servidor anterior al arreglo (400 sin campo, clave desconocida) se repite una vez sin `token`.
+- **Teléfono compartido:** al retomar un borrador, o al entrar a «Mis documentos» con un token guardado, se pregunta «¿Eres {nombre}?»; «Soy otra persona» borra borrador y token. Un token guardado que nadie confirmó NO se manda en el alta.
+- **Token que deja de valer con la página abierta:** en los pasos se repite el alta en silencio y se reintenta una vez; en «Mis documentos» se borra y se pide entrar con teléfono y fecha. Nunca un «Reintentar» que no puede funcionar.
+- **Un puesto por teléfono se dice:** si el alta cae en una postulación ya enviada, «Mis documentos» lleva arriba «Ya te habías postulado para {puesto}…». «Listo» ya no ofrece «Ver más vacantes».
+- **Sólo `POSTULACIONES_PAUSADAS` es pausa;** cualquier otro 503 es «Algo falló de nuestro lado». «Intentar de nuevo» reintenta dentro de la página (recargar sin señal llevaba a la página de error de Chrome).
+- **Los mínimos y máximos son los del servidor** (`empleos.schema.js`): nombre 3–200, empresa 2–120 y hasta 10, puesto 2–120, qué sabes hacer 3–2000; `maxlength` en esos campos y **nunca en el teléfono** (truncaría el pegado). El teléfono se rechaza en el sitio si empieza en 0 o 1 y se le quitan 044/045/01/1 de sobra.
+- **«No veo mi puesto» tiene su propio paso** para puesto y ciudad: son 8 pasos en vez de 7, y el borrador guarda el paso por nombre (`pasoNombre`).
+- Las opciones de la fecha se crean al tocar cada lista (103 `md-select-option` al pintar el paso pasaban de 200 ms con CPU 10×).
+- Los botones de `@material/web` parten en dos renglones con letra grande (`white-space: normal` desde afuera; el host trae `nowrap`).
 
 **Apoyo escolar**:
 - `apoyo-escolar.html` — markup de todas las vistas + `<template>` para los bloques repetibles (hijo, tarjeta de documentos, renglón de subida)
@@ -127,7 +142,9 @@ El sitio no usa `pushState` ni hash routing, así que el modo SPA nunca hizo fal
 
 Es un requisito, no una aspiración: quien llena esto es un trabajador de planta. Lo que fija el piso NO es la versión de Android sino la de Chrome, que en Android se actualiza solo por Play Store (un Android 8 de 2017 con Play Services corre Chrome actual).
 
-| Lo que usa la página | Piso |
+Esta tabla es de **apoyo escolar**. El sitio de empleos tiene un piso más alto por `@material/web`: **Chrome/WebView 99 e iOS 16.4** (`@layer` en los estilos de los campos, `attachInternals` en los componentes). Debajo de eso el guion de arranque de `index.html` muestra un aviso con WhatsApp en vez de un formulario roto.
+
+| Lo que usa la página (apoyo escolar) | Piso |
 |---|---|
 | `gap` en flexbox (19 usos) | **Chrome 84** ← el más alto |
 | `:focus-visible` | Chrome 86 (degrada a sin outline) |
@@ -137,7 +154,7 @@ Es un requisito, no una aspiración: quien llena esto es un trabajador de planta
 
 Reglas al tocar esta página: **nada de `inset:`** (Chrome 87), `:has()`, `oklch()` ni `@layer`; y `scrollTo({behavior:'instant'})` es Chrome 97 — usar `'auto'`, que hace lo mismo. El presupuesto actual es **~13.2 kB gzip** (CSS + JS propios: 4.45 + 8.78 al 2026-08-31, tras la pantalla de otorgamiento con monto para el pago del miércoles 2-sep); cualquier cosa que lo multiplique tiene que justificarse contra los segundos de pantalla en blanco que cuesta en la red de una planta. ⚠️ Esta cifra **se mide, no se hereda**: decía 9.4 kB cuando el bundle real ya iba en 11.5, porque nadie la volvió a medir tras el repaso de UX. Al tocar la página, correr `npm run build` y actualizarla aquí es parte de «terminado».
 
-**Sitio de empleos (`index.html`), medido 2026-11-30 con los íconos definitivos:** JS 72.8 kB gzip (Lit + componentes de `@material/web`; los SVG de puesto chicos van incrustados) + CSS 4.3 kB, más Roboto Flex latin (34 kB) y Outfit de Google Fonts. Es ~5× el presupuesto de apoyo escolar: es el costo aceptado de usar la librería oficial. El modo simulado no entra al build de producción (verificar con `grep -l gainco_empleos_mock_db dist/assets/*.js` → nada).
+**Sitio de empleos (`index.html`), medido 2026-11-30 tras los arreglos de la revisión de UX:** JS 78.1 kB gzip (73.4 antes; +4.7 kB son los arreglos en `app.js`: Lit + componentes de `@material/web`; los SVG de puesto chicos van incrustados) + CSS 4.6 kB + HTML 2.5 kB (con el guion de arranque), más Roboto Flex latin (34 kB) y Outfit latin 600 + 700 propias (14 kB cada una; antes 33 kB variable desde Google, con hoja bloqueante). Es ~5× el presupuesto de apoyo escolar: es el costo aceptado de usar la librería oficial. Lighthouse móvil (simulado, local, 3 corridas): LCP 2.51 → 1.97 s, FCP 1.81 → 1.65 s, CLS 0. El modo simulado no entra al build de producción (verificar con `grep -l gainco_empleos_mock_db dist/assets/*.js` → nada). La carga diferida del formulario (`import()` de los componentes de campo) NO se hizo: ver la revisión de UX, S-M11.
 
 **No importar `@material/web`.** Se evaluó. Está en modo mantenimiento desde junio de 2024 (Google reasignó a sus ingenieros a Wiz; sin features nuevas, sin M3 Expressive) — mala apuesta para una página pensada para reusarse cada ciclo escolar. Además trae Lit como runtime, y sus custom elements no tienen estilo hasta que el JS los define: en gama baja esa ventana se ve, mientras que hoy el CSS pinta desde el primer frame y un fallo de JS aún deja `<input>` usables. Y no compraría fidelidad que no esté ya: el esquema lo generó el algoritmo oficial de Google y las medidas son las specs M3. Lo que sí faltaba de M3 era *comportamiento* —el state layer al tocar, el ámbar de lo pendiente— y eso se cableó en CSS, sin peso.
 
@@ -166,7 +183,7 @@ Todos son **públicos** (sin JWT) y llevan rate limit por IP en el backend.
 
 - **Idioma de UI**: español MX, mantener tildes y `ñ`.
 - **Teléfono**: capturar 10 dígitos locales o `+52XXXXXXXXXX`. El backend normaliza prefijo WhatsApp `+521`.
-- **Captura de UTMs**: `utm_source`/`fuente`, `utm_medium`, `utm_campaign` se leen de query string al cargar la página y se envían con la postulación. No remover.
+- **UTMs**: el sitio de empleos reescrito (2026-11-30) **no** lee ni manda `utm_*`/`fuente`, y el esquema estricto del servidor los rechazaría. Si se quiere medir qué anuncio trajo a cada candidato, hace falta primero el campo en el servidor.
 - **Folio en confirmación**: la respuesta lee `body.data.folio || body.data.id`. Si el backend agrega un folio corto y legible, se muestra en el card de confirmación. Ver `PENDIENTES_BACKEND.md` (raíz del repo) para el roadmap pendiente.
 - **Bottom-sheet de vacante**: detalle expandido al tocar una vacante en mobile. Acepta `descripcion_publica` (texto libre con `whitespace-pre-wrap`).
 - **Sin React**: no agregar React/Vue/Svelte. Si una feature pide más complejidad, evaluar primero si se puede resolver con vanilla + Web Components antes de migrar el stack.
