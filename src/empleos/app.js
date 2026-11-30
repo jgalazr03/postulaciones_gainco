@@ -76,8 +76,11 @@ const puestoTexto = () => {
   const v = vacante()
   return v ? v.puesto : S.d.puestoLibre || 'el puesto'
 }
-// `sueldo_desde`: el sueldo publicado es el mínimo («Desde $5,400 libres a la semana»).
-const sueldoTexto = (v) => `${v.sueldo_desde === true ? 'Desde ' : ''}${pesos(v.sueldo_semanal_neto)} libres a la semana`
+// El sueldo se publica SIEMPRE como aproximado y atado a la semana completa (decisión del dueño,
+// 2026-11-30): ni «desde» ni cifra cerrada, que se leen como promesa de un mínimo. `sueldo_desde`
+// del servidor ya no cambia el texto.
+const sueldoTexto = (v) => `Alrededor de ${pesos(v.sueldo_semanal_neto)} libres por semana completa`
+const sueldoFila = (v) => `Alrededor de ${pesos(v.sueldo_semanal_neto)}<small>libres por semana completa</small>`
 const lugar = (v, extra) => [v.planta, v.ciudad, extra].filter(Boolean).join(' · ')
 
 // ======================= Historial =======================
@@ -376,7 +379,7 @@ const V = {
     const v = vacante()
     const per = v.bonos_periodo || 'semana'
     const filas = []
-    if (v.sueldo_semanal_neto != null) filas.push(['Sueldo', sueldoTexto(v), 'dinero'])
+    if (v.sueldo_semanal_neto != null) filas.push(['Sueldo', sueldoFila(v), 'dinero'])
     if (v.bono_transporte != null) {
       filas.push(['Bono de transporte', `${pesos(v.bono_transporte)} ${PERIODO[per]}<small>${esc(v.bono_transporte_condicion || `Si no faltas ${EN_PERIODO[per]}`)}</small>`])
     }
@@ -388,7 +391,7 @@ const V = {
     const vigente = fechaLarga(v.vigente_al)
     const linea =
       v.sueldo_semanal_neto != null
-        ? `${v.sueldo_desde ? 'Es lo mínimo que recibes' : 'Es lo que recibes'} por semana completa, ya con IMSS e impuestos. Puede bajar si tienes descuentos personales, como Infonavit o pensión.${vigente ? ` Vigente al ${vigente}.` : ''}`
+        ? `Es un aproximado, ya con IMSS e impuestos. Lo que recibes depende de los días que trabajes y de tus descuentos personales, como Infonavit o pensión.${vigente ? ` Vigente al ${vigente}.` : ''}`
         : vigente
           ? `Vigente al ${vigente}.`
           : ''
