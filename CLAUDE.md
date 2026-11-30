@@ -2,12 +2,12 @@
 
 ## Qué es este proyecto
 
-Sitio público de GAINCO. **Vanilla JavaScript + Vite + Tailwind CSS v4** (sin framework). Es la app más simple del suite y, desde agosto de 2026, es **multi-página**: dos productos distintos que comparten dominio y deploy, no una SPA con rutas (no hay router de cliente y nunca lo hubo).
+Sitio público de GAINCO. **Vanilla JavaScript + Vite + Tailwind CSS v4** (sin framework). Es la app más simple del suite y, desde agosto de 2026, es **multi-página**: dos productos distintos que comparten dominio y deploy. Desde 2026-11-30 lo sirve un **servidor propio** (`server.js`) que da a cada vacante su ruta `/vacante/<slug>` con vista previa propia; no hay router de cliente (el sitio de empleos elige la vista con `history.state` y la dirección, ver «Cómo se sirve el sitio»).
 
 | Página | URL | Para quién | Estado |
 |---|---|---|---|
 | `index.html` | `empleos.gainco.mx` | Candidato externo | Reescrita 2026-11-30 (sitio de empleos, M3); abre/cierra con `PUBLIC_EMPLEOS_ENABLED` del servidor |
-| `apoyo-escolar.html` | `empleos.gainco.mx/apoyo-escolar` | **Trabajador ya contratado** | ✅ Activa |
+| `apoyo-escolar.html` | `empleos.gainco.mx/apoyo-escolar` | **Trabajador ya contratado** | Escondida desde 2026-11-30 (decisión del dueño); se reactiva con `APOYO_ESCOLAR_ACTIVO=1` en Railway |
 
 > ⚠️ **El nombre que ve el trabajador es «Apoyo para estudios»**, no «apoyo de útiles escolares» (backend mig. 180): con dinero de por medio, amarrarlo a «útiles» prometía menos de lo que el apoyo es. En el código, los archivos, la ruta `/apoyo-escolar` y la clave `escolar_2026_2027` **siguen llamándose así a propósito** — son identidad, no etiqueta, y renombrarlos rompería enlaces ya emitidos. Si encuentras «útiles escolares» en un texto VISIBLE, es un resto: quítalo. Este documento sigue diciendo «apoyo escolar» para referirse al módulo.
 
@@ -22,11 +22,12 @@ El formulario de postulación es el primer punto de contacto del candidato y ali
 ```bash
 npm run dev          # Vite dev server (http://localhost:5173)
 npm run build        # Build a dist/
-npm run preview      # Preview del build
-npm start            # Sirve dist/ con `serve` en $PORT (default 3000) — para Railway
+npm run preview      # Preview del build (Vite; NO es producción: no inyecta metadatos por vacante)
+npm start            # node server.js: sirve dist/ en 0.0.0.0:$PORT (default 3000) — para Railway
+npm test             # node --test: pruebas de la función de slug (test/slug.test.js)
 ```
 
-No hay tests ni linter configurado. No hay TypeScript.
+Sin linter ni TypeScript. Las únicas pruebas del repo son las del slug; las comprobaciones de navegador y del servidor viven en `Suite/.agent-workspace/empleos-publico/rutas-vacante/guiones/`. Para probar como en producción: `npm run build && PORT=4391 npm start` (con `VITE_EMPLEOS_MOCK=1` en el build, el servidor sirve las vacantes simuladas).
 
 ## Stack
 
@@ -36,7 +37,7 @@ No hay tests ni linter configurado. No hay TypeScript.
 - **`@material/web` 2.5.0** — sólo `index.html` (decisión del dueño para el sitio de empleos; ver «Dos sistemas de diseño»).
 - **`@fontsource-variable/roboto-flex`** — tipografía de Android, self-hosted; la usan las dos páginas.
 - **`@fontsource/outfit`** — títulos del sitio de empleos (sólo latin 600 y 700), self-hosted desde 2026-11-30: la hoja de Google Fonts bloqueaba la primera pintura (con la hoja retrasada 8 s, pantalla en blanco 9 s).
-- **`serve`** para servir el build en runtime (Railway). `public/serve.json` (Vite lo copia a `dist/`, y `serve` lo lee de ahí): `Cache-Control: public, max-age=31536000, immutable` para `/assets/**` (llevan hash) y `no-cache` para los HTML.
+- **`server.js`** (Node ≥ 20, sólo módulos `node:`; sin dependencias) sirve el build en runtime (Railway). Reemplazó a `serve` el 2026-11-30; ver «Cómo se sirve el sitio».
 
 ## Dos sistemas de diseño
 
@@ -72,35 +73,52 @@ VITE_EMPLEOS_MOCK=                                # sólo desarrollo: 1 = servid
 
 ## Despliegue
 
-**Producción es Railway** (verificado por header `server: railway-hikari` en `empleos.gainco.mx`). Auto-deploy al pushear `main`. `vercel.json` sigue en el repo como config alterna.
+**Producción es Railway** (verificado por header `server: railway-hikari` en `empleos.gainco.mx`). Auto-deploy al pushear `main`: `railway.json` construye con `npm run build` y arranca con `npm start` (= `node server.js`). `vercel.json` sigue en el repo como configuración alterna y **ya no equivale a producción**: no tiene las rutas por vacante, ni `/d/<token>`, ni esconde apoyo escolar.
 
-### 🚨 El sitio NO se sirve en modo SPA — y no debe volver a hacerlo
+### Cómo se sirve el sitio (`server.js`)
 
-`npm start` es `serve dist` **sin `-s`**. Con `-s` (o con un rewrite `/(.*) → /index.html`), `serve-handler` aplica el rewrite **antes** de intentar resolver el archivo real (`src/index.js`: si hay `rewrittenPath`, `possible = [rewrittenPath]` y ya no prueba `apoyo-escolar.html`). Resultado: **`/apoyo-escolar` serviría el formulario de postulación pausado**, no la página de apoyos.
+Servidor propio mínimo sobre `node:http`. Carga todo `dist/` en memoria al arrancar (~0.4 s), con brotli y gzip precalculados y `ETag` (304 con `If-None-Match`). Nada de la ruta pedida toca el disco: un `..`, `%00` o una ruta rara sólo puede dar 4xx.
 
-Por la misma razón `vercel.json` ya no lleva `rewrites`; lleva `cleanUrls: true`.
-
-El sitio de empleos SÍ usa `pushState`, pero siempre con la misma URL (`history.pushState(estado, '')`): cada paso es una entrada del historial sin cambiar de ruta, así que el modo SPA sigue sin hacer falta. Comportamiento correcto, verificable con `npm run build && PORT=4178 npm start`:
-
-| Ruta | Debe servir |
+| Ruta | Responde |
 |---|---|
-| `/` | `index.html` (postulación) |
-| `/apoyo-escolar` | `apoyo-escolar.html` |
-| cualquier otra | **404** (antes devolvía 200 con el index) |
+| `/` | `index.html`, `no-cache`, metadatos generales |
+| `/vacante/<slug>` | `index.html` con `<title>`, `description`, `og:title`, `og:description`, `og:url` y `<link rel="canonical">` de esa vacante (todo escapado; `og:image` la general). Sin sueldo y sin datos estructurados de oferta de empleo (decisión del dueño) |
+| `/vacante/<texto-viejo>-<sufijo>` | **301** al slug canónico (conserva la consulta) |
+| `/vacante/<slug>` de una vacante que ya no está | **404** con el mismo `index.html` y metadatos generales; el cliente dice «Esa vacante ya no está disponible.» con la lista |
+| `/d/<token>` | `index.html` con `no-store` y `Referrer-Policy: no-referrer`; el cliente mueve el token a `#d=` antes de pedir nada. Este proceso no registra el token (Railway sí ve la ruta en sus registros HTTP: el enlace preferido sigue siendo `#d=`) |
+| `/apoyo-escolar` (y `/`, `.html`, mayúsculas, con `?t=`) | **Escondida:** 404 con una página mínima sin JS («Esta página no está disponible por ahora.» + «Ir a la página de empleos», `noindex`). Con `APOYO_ESCOLAR_ACTIVO=1` sirve `apoyo-escolar.html` como antes (y las variantes redirigen a `/apoyo-escolar`) |
+| `/assets/*` | `public, max-age=31536000, immutable` (llevan hash) |
+| otros archivos de `dist/` (`/favicon.svg`, `/og-image.png`, logos) | `no-cache` |
+| `/healthz` | `ok`, `no-store`; no toca la API |
+| `/index.html` | 301 a `/` |
+| `/config.json`, cualquier otra ruta | 404 (la página mínima) |
+| método distinto de GET/HEAD | 405 con `Allow: GET, HEAD` |
+
+**Vacantes para los metadatos:** `GET <api>/api/public/empleos/vacantes`, en memoria 60 s. Una vista de vacante espera a la API como mucho **1.5 s**; la petición sigue en segundo plano hasta 5 s y llena la caché para la siguiente. Si la API falla, se usa la última lista buena (hasta 10 min) o se sirve el HTML con metadatos generales (el cliente resuelve la vacante él mismo), y durante 15 s no se vuelve a esperar a la API. La API nunca tumba ni frena al sitio.
+
+**Base de la API del servidor** (la primera que exista): `EMPLEOS_API_BASE` (variable de ejecución, opcional; no existe en Railway) → **`dist/config.json`**, que escribe el build con la `VITE_API_BASE` con la que compiló el JS (así el servidor pregunta al mismo lugar que el navegador sin pedir variables nuevas) → `VITE_API_BASE` del entorno al arrancar. En el build simulado (`VITE_EMPLEOS_MOCK=1`), `config.json` lleva `mock: true` y las vacantes de `src/empleos/mock-vacantes.js`, y el servidor no pide nada. Otras variables de ejecución: `PORT`, `HOST`, `EMPLEOS_ORIGEN` (por omisión `https://empleos.gainco.mx`, para `og:url`/canonical), `EMPLEOS_DIST`, `APOYO_ESCOLAR_ACTIVO`.
+
+**Por qué `/apoyo-escolar` ya no corre el riesgo de antes:** con `serve`, un rewrite tipo SPA (`-s`) se aplicaba antes de resolver el archivo y `/apoyo-escolar` servía el formulario de postulación; por eso el sitio no se servía en modo SPA. Con `server.js` cada ruta es explícita (la tabla de arriba): `/apoyo-escolar` sólo puede dar su propia página (o la mínima, escondida), y una ruta desconocida da 404, nunca el `index.html`.
+
+**Slug:** `<puesto>-<planta>-<ciudad>-<6 hex del id>` (`src/empleos/slug.js`, el MISMO módulo en servidor y cliente; sin dependencias del navegador). Se resuelve por el sufijo; el texto sólo es legible. Si dos vacantes publicadas comparten los 6 hex, las dos usan 8. Planta nula se omite. Cambiar la función cambia los enlaces ya compartidos: los viejos siguen funcionando mientras el sufijo resuelva (301).
+
+**Revertir:** el arreglo de emergencia es revertir los commits de la rama `feat/empleos-rutas-vacante` (vuelven `serve` y `public/serve.json`); Railway reinstala con el `package-lock.json` revertido.
 
 ## Estructura del código
 
 **Postulación / sitio de empleos** (prototipo aprobado y contrato: `Suite/.agent-workspace/empleos-publico/`):
 - `index.html` — cascarón (pantalla de arranque, `<input type=file>` único sin `capture`, región `aria-live`) y un **guion clásico ES5 en línea + `<script nomodule>`**: si el navegador no tiene lo que la página usa (piso abajo) muestra de inmediato «Esta página no abre en el navegador de tu teléfono»; si el JS no arrancó en 15 s, «La página está tardando en abrir». Los dos con «Intentar de nuevo» y el WhatsApp de `VITE_CONTACT_WHATSAPP`. `arranca()` pone `window.__empleosVivo`
 - `vite.config.js` — además de las entradas, el plugin `empleos-html` mete el WhatsApp en ese guion y, en el build contra el servidor real (`VITE_API_BASE` con `http(s)` y sin simulado), un `preconnect` a la API y un `preload` de `/vacantes` (el `fetch` lo reutiliza: verificado que al servidor le llega una sola petición)
-- `src/main.js` — importa los componentes de `@material/web` y decide qué arranca: con `#d=` en la dirección, la vista de documentos de una candidatura (`candidatura.js`); si Android recargó la página al abrir la cámara en esa vista, su aviso; si no, la postulación (`arranca()` de `app.js`)
+- `server.js` — servidor del sitio (ver «Cómo se sirve el sitio»)
+- `src/empleos/slug.js` — slug de vacante compartido por `server.js` y `app.js`; pruebas en `test/slug.test.js` (`npm test`)
+- `src/main.js` — importa los componentes de `@material/web` y decide qué arranca: `/d/<token>` pasa primero a `#d=<token>` (con `replaceState`, antes de pedir nada); con `#d=` en la dirección, la vista de documentos de una candidatura (`candidatura.js`); si Android recargó la página al abrir la cámara en esa vista, su aviso; si no, la postulación (`arranca()` de `app.js`)
 - `src/empleos/papeleria.js` — piezas de papelería compartidas por las dos vistas: `tarjetaDoc` / `filaParte` (con `estadoParte` opcional para estados de RH y `accion` = `a` | `c` para el atributo de los botones), `subeConProgreso` (barra, «Subiendo… N%», aviso de señal lenta), `mensajeSubida`, `avisa` (región `aria-live`), `ayudaDoc`, `partesVisibles`, `esDeDosLados`, `nombreParte`, `nombreAccesible`. La forma `{clave, etiqueta, obligatorio, partes_requeridas, completo, partes[]}` es contrato con Reclutamiento: no cambiarla sin avisar
 - `src/empleos/candidatura.js` — vista «Tus documentos» de una candidatura de Reclutamiento (`https://empleos.gainco.mx/#d=<token>`, contrato `Suite/.agent-workspace/empleos-publico/CONTRATO-VISTA-CANDIDATURA-E3.md`). El token vive SÓLO en memoria (ni `localStorage`, ni `sessionStorage`, ni el estado del historial) y sale de la barra con `replaceState` antes de pedir nada; no toca borrador ni token de la postulación ni pregunta «¿Eres …?». Pinta la lista que manda el servidor (primero `repetir` y `falta`), estados `falta` / `en_revision` / `recibido` / `repetir` con etiqueta e ícono (un estado desconocido = `en_revision`), sin botón de enviar. Al recargar sin el fragmento se ve la portada: el candidato vuelve a tocar su enlace. Si el enlace llega a una pestaña donde el sitio ya corría (`hashchange`), se recarga
-- `src/empleos/app.js` — estado, vistas y navegación: cada pantalla y cada paso es una entrada del historial (misma URL), así el gesto atrás de Android retrocede un paso. `pinta()` decide qué se ve y, si la vista normalizada no es la de la entrada, la corrige con `replaceState`; cada entrada lleva el id de la carga y las de una carga anterior no se aceptan (atrás desde el inicio sale del sitio). La portada pinta su encabezado sin esperar a `/vacantes` (es el LCP); la lista llega después en `#vacantes`
+- `src/empleos/app.js` — estado, vistas y navegación: cada pantalla y cada paso es una entrada del historial, así el gesto atrás de Android retrocede un paso. La dirección la decide `rutaDe()`: `/vacante/<slug>` en el detalle y en los pasos de esa postulación, `/` en todo lo demás («No veo mi puesto», «Mis documentos», «Listo»…); se conservan consulta y fragmento. Carga directa en `/vacante/<slug>`: «Cargando» hasta que llegan las vacantes y luego el detalle ENCIMA de la portada (atrás → lista, otra vez atrás → sale). El borrador, «¿Eres …?», la pausa y el servidor caído funcionan igual desde cualquier dirección; «Soy otra persona» deja lo mismo que abrir esa dirección sin borrador (el detalle de la vacante del enlace). «Compartir» en el detalle: `navigator.share` (título de la vista previa, «{Puesto} en {Planta}, {Ciudad}. Postúlate aquí:» y la URL canónica) o, sin Web Share, una hoja con el enlace, WhatsApp (`wa.me/?text=`), «Copiar enlace» («Enlace copiado», anunciado) y «Cerrar». `pinta()` decide qué se ve y, si la vista normalizada no es la de la entrada, la corrige con `replaceState`; cada entrada lleva el id de la carga y las de una carga anterior no se aceptan (atrás desde el inicio sale del sitio). La portada pinta su encabezado sin esperar a `/vacantes` (es el LCP); la lista llega después en `#vacantes`
 - `src/empleos/api.js` — cliente de `/api/public/empleos/*` y `apiCandidatura` (`/api/public/reclutamiento/documentos`, token en la cabecera `X-Enlace-Documentos`; cabecera no simple → preflight CORS); `interpreta()` saca el campo del 400 de Zod (`details.issues[0].path`). `mock.js` es el servidor simulado (`VITE_EMPLEOS_MOCK=1`, fuera del build de producción; escenarios `?mock=cerrado|caido|limite|fallasubida|viejo|error500`; `viejo` = servidor anterior al alta con `token`. Candidatura por token repetido 64 veces: `#d=aaa…` mezcla, `bbb…` todo recibido, `ccc…` enlace vencido, `ddd…` 409, `eee…` repetir, `fff…` lista de otra planta, `000…` tope de archivos)
 - `src/empleos/archivos.js` — fotos a JPEG (lado mayor 2000 px, 0.8; las grandes se piden a `createImageBitmap` ya reducidas), PDF tal cual (si llega sin tipo se le pone `application/pdf`), tope 10 MB
 - `src/empleos/iconos/` — un archivo por clave de puesto (`soldador.svg`…); se reemplazan por archivo (SVG o PNG) sin tocar código
-- `public/og-image.png` — vista previa de WhatsApp/Facebook, 1200×630 (`og:image` con URL absoluta). El `.gitignore` ignora `*.png`: se agrega con `git add -f`
+- `public/og-image.png` — vista previa de WhatsApp/Facebook, 1200×630 (`og:image` con URL absoluta; también en las vacantes). `index.html` es la PLANTILLA de los metadatos: `server.js` reemplaza `<title>`, `description`, `og:title`, `og:description` y `og:url` por su atributo exacto; si se cambia su forma, correr las pruebas del servidor. El `.gitignore` ignora `*.png`: se agrega con `git add -f`
 - Token y borrador en `localStorage` (`gainco_empleos_*`); el servidor ROTA el token en cada acceso/retoma: siempre se guarda el último. El borrador caduca a los 30 días (`guardadoEl`). La marca de «abrí la cámara» va en `sessionStorage` (si Android recarga la pestaña al volver de la cámara, el sitio regresa a esa vista y lo dice junto al documento)
 
 ### Decisiones del sitio de empleos (revisión de UX 2026-11-30; no revertir sin leer `Suite/.agent-workspace/empleos-publico/REVISION-UX.md`)
@@ -155,6 +173,8 @@ Esta tabla es de **apoyo escolar**. El sitio de empleos tiene un piso más alto 
 | `env(safe-area-inset-*)` | degrada a 0 |
 
 Reglas al tocar esta página: **nada de `inset:`** (Chrome 87), `:has()`, `oklch()` ni `@layer`; y `scrollTo({behavior:'instant'})` es Chrome 97 — usar `'auto'`, que hace lo mismo. El presupuesto actual es **~13.2 kB gzip** (CSS + JS propios: 4.45 + 8.78 al 2026-08-31, tras la pantalla de otorgamiento con monto para el pago del miércoles 2-sep); cualquier cosa que lo multiplique tiene que justificarse contra los segundos de pantalla en blanco que cuesta en la red de una planta. ⚠️ Esta cifra **se mide, no se hereda**: decía 9.4 kB cuando el bundle real ya iba en 11.5, porque nadie la volvió a medir tras el repaso de UX. Al tocar la página, correr `npm run build` y actualizarla aquí es parte de «terminado».
+
+**Sitio de empleos, medido 2026-11-30 con la ruta por vacante:** JS 83.1 kB gzip (+2.3 kB: slug, «Compartir» y rutas) + CSS 4.7 kB; el servidor lo entrega en brotli (en `/` Lighthouse cuenta 153 kB transferidos contra 170 kB con `serve`). Lighthouse móvil (simulado, local, 3 corridas, mismo build): `/` con `serve` LCP 1.98 s / FCP 1.68 s; con `server.js` LCP 1.97 s / FCP 1.67 s; `/vacante/<slug>` LCP 1.95 s / FCP 1.65 s.
 
 **Sitio de empleos (`index.html`), medido 2026-11-30 con la vista de candidatura:** JS 80.9 kB gzip (+3.3 kB por `candidatura.js` y `papeleria.js`) + CSS 4.7 kB. Antes de esa vista, tras los arreglos de la revisión de UX: JS 78.1 kB gzip (73.4 antes; +4.7 kB son los arreglos en `app.js`: Lit + componentes de `@material/web`; los SVG de puesto chicos van incrustados) + CSS 4.6 kB + HTML 2.5 kB (con el guion de arranque), más Roboto Flex latin (34 kB) y Outfit latin 600 + 700 propias (14 kB cada una; antes 33 kB variable desde Google, con hoja bloqueante). Es ~5× el presupuesto de apoyo escolar: es el costo aceptado de usar la librería oficial. Lighthouse móvil (simulado, local, 3 corridas): LCP 2.51 → 1.97 s, FCP 1.81 → 1.65 s, CLS 0. El modo simulado no entra al build de producción (verificar con `grep -l gainco_empleos_mock_db dist/assets/*.js` → nada). La carga diferida del formulario (`import()` de los componentes de campo) NO se hizo: ver la revisión de UX, S-M11.
 
