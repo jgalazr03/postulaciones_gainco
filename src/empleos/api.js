@@ -106,20 +106,24 @@ function subirReal(ruta, formData, alAvanzar, cabeceras) {
 }
 
 const pedir = async (metodo, ruta, json, cabeceras) => (await obtenerTransporte()).pedir(metodo, ruta, json, cabeceras)
-const tok = (t) => encodeURIComponent(t)
+// El token de la postulación viaja SÓLO en la cabecera `X-Token-Postulacion`, nunca en la ruta
+// ni en la consulta (las URL quedan en registros de proxy y de la plataforma). Es una cabecera
+// no simple: el navegador hace preflight CORS y el servidor la lista en `Allow-Headers`.
+const RUTA_MI = '/api/public/empleos/mi-postulacion'
+const cab = (token) => ({ 'X-Token-Postulacion': token })
 
 export const api = {
   vacantes: () => pedir('GET', '/api/public/empleos/vacantes'),
   crearPostulacion: (cuerpo) => pedir('POST', '/api/public/empleos/postulaciones', cuerpo),
   acceso: (telefono, fecha_nacimiento) => pedir('POST', '/api/public/empleos/acceso', { telefono, fecha_nacimiento }),
-  postulacion: (token) => pedir('GET', `/api/public/empleos/postulaciones/${tok(token)}`),
-  enviar: (token) => pedir('POST', `/api/public/empleos/postulaciones/${tok(token)}/enviar`),
+  postulacion: (token) => pedir('GET', RUTA_MI, undefined, cab(token)),
+  enviar: (token) => pedir('POST', `${RUTA_MI}/enviar`, undefined, cab(token)),
   async subirDocumento(token, clave, parte, archivo, nombre, alAvanzar) {
     const fd = new FormData()
     fd.append('clave', clave)
     fd.append('parte', String(parte))
     fd.append('archivo', archivo, nombre)
-    return (await obtenerTransporte()).subir(`/api/public/empleos/postulaciones/${tok(token)}/documentos`, fd, alAvanzar)
+    return (await obtenerTransporte()).subir(`${RUTA_MI}/documentos`, fd, alAvanzar, cab(token))
   },
 }
 

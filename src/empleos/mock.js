@@ -229,10 +229,16 @@ function vistaCandidatura(c) {
   return { nombre: c.nombre, caduca_el: c.caduca_el, completo: documentos.every((d) => d.completo), documentos }
 }
 
+// Como el servidor real: cabecera ausente, mal formada (no son 64 hex) o de otro token = el mismo 404.
+function tokenDeCabecera(db, cabeceras) {
+  const t = cabeceras && cabeceras['X-Token-Postulacion']
+  return typeof t === 'string' && /^[0-9a-f]{64}$/i.test(t) ? db.postulaciones.find((x) => x.token === t) : null
+}
+
 const enlaceNoValido = () => falla(404, 'ENLACE_NO_VALIDO', 'El enlace no es válido')
 
 const nuevoToken = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) => x.toString(16).padStart(2, '0')).join('')
+  Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, '0')).join('')
 
 export function crearMock() {
   const fallasHechas = new Set()
@@ -298,11 +304,13 @@ export function crearMock() {
       return { token: p.token }
     }
 
-    if ((m = ruta.match(/^\/api\/public\/empleos\/postulaciones\/([^/]+)(\/enviar)?$/))) {
-      const p = db.postulaciones.find((x) => x.token === decodeURIComponent(m[1]))
+    // Rutas viejas con el token en la URL: el servidor las conserva, pero el sitio ya no debe usarlas.
+    if (/^\/api\/public\/empleos\/postulaciones\/[^/]+/.test(ruta)) throw new Error(`Ruta con token en la URL: ${ruta}`)
+    if ((m = ruta.match(/^\/api\/public\/empleos\/mi-postulacion(\/enviar)?$/))) {
+      const p = tokenDeCabecera(db, cabeceras)
       if (!p) falla(404, 'POSTULACION_NO_ENCONTRADA', 'No encontramos la postulación')
-      if (metodo === 'GET' && !m[2]) return vista(p)
-      if (metodo === 'POST' && m[2]) {
+      if (metodo === 'GET' && !m[1]) return vista(p)
+      if (metodo === 'POST' && m[1]) {
         if (!vista(p).solicitud_completa) falla(422, 'SOLICITUD_INCOMPLETA', 'Falta la solicitud de empleo')
         if (!p.enviada_at) p.enviada_at = new Date().toISOString()
         guardaDb(db)
@@ -357,7 +365,8 @@ export function crearMock() {
 
   async function subir(ruta, fd, alAvanzar, cabeceras) {
     if (ruta === RUTA_CAND) return subirCandidatura(fd, alAvanzar, cabeceras)
-    const m = ruta.match(/^\/api\/public\/empleos\/postulaciones\/([^/]+)\/documentos$/)
+    if (/^\/api\/public\/empleos\/postulaciones\//.test(ruta)) throw new Error(`Ruta con token en la URL: ${ruta}`)
+    const m = ruta === '/api/public/empleos/mi-postulacion/documentos'
     const archivo = fd.get('archivo')
     const total = 8
     for (let i = 1; i <= total; i++) {
@@ -373,7 +382,7 @@ export function crearMock() {
     }
     if (escenario() === 'limite') falla(429, 'RATE_LIMITED', 'Demasiadas solicitudes')
     const db = leeDb()
-    const p = m && db.postulaciones.find((x) => x.token === decodeURIComponent(m[1]))
+    const p = m && tokenDeCabecera(db, cabeceras)
     if (!p) falla(404, 'POSTULACION_NO_ENCONTRADA', 'No encontramos la postulación')
     const c = CATALOGO.find((x) => x.clave === fd.get('clave'))
     const parte = Number(fd.get('parte'))

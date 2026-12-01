@@ -24,10 +24,10 @@ npm run dev          # Vite dev server (http://localhost:5173)
 npm run build        # Build a dist/
 npm run preview      # Preview del build (Vite; NO es producción: no inyecta metadatos por vacante)
 npm start            # node server.js: sirve dist/ en 0.0.0.0:$PORT (default 3000) — para Railway
-npm test             # node --test: pruebas de la función de slug (test/slug.test.js)
+npm test             # node --test: slug (test/slug.test.js) y token en cabecera (test/token-cabecera.test.js)
 ```
 
-Sin linter ni TypeScript. Las únicas pruebas del repo son las del slug; las comprobaciones de navegador y del servidor viven en `Suite/.agent-workspace/empleos-publico/rutas-vacante/guiones/`. Para probar como en producción: `npm run build && PORT=4391 npm start` (con `VITE_EMPLEOS_MOCK=1` en el build, el servidor sirve las vacantes simuladas).
+Sin linter ni TypeScript. Las únicas pruebas del repo son las del slug y las del token en cabecera; las comprobaciones de navegador y del servidor viven en `Suite/.agent-workspace/empleos-publico/rutas-vacante/guiones/`. Para probar como en producción: `npm run build && PORT=4391 npm start` (con `VITE_EMPLEOS_MOCK=1` en el build, el servidor sirve las vacantes simuladas).
 
 ## Stack
 
@@ -191,7 +191,7 @@ Todos son **públicos** (sin JWT) y llevan rate limit por IP en el backend.
 - `GET /api/public/empleos/vacantes` — `postulaciones_abiertas`, `aviso_version`, vacantes publicadas
 - `POST /api/public/empleos/postulaciones` — crea/retoma el borrador (al terminar el paso de experiencia)
 - `POST /api/public/empleos/acceso` — teléfono + fecha de nacimiento → token
-- `GET /api/public/empleos/postulaciones/:token` · `POST …/:token/documentos` · `POST …/:token/enviar`
+- `GET /api/public/empleos/mi-postulacion` · `POST …/mi-postulacion/documentos` · `POST …/mi-postulacion/enviar` — el token va SÓLO en la cabecera `X-Token-Postulacion` (no simple → preflight CORS), nunca en la URL; token vencido (30 días), inexistente o cabecera ausente = el mismo 404. Las rutas viejas `…/postulaciones/:token…` siguen vivas en el servidor pero el sitio ya no las usa (el simulado lanza si se piden)
 
 **Apoyo escolar** (`apoyo-escolar.html`, módulo `apoyos` del backend, mig. 177):
 - `GET /api/public/apoyos/catalogo` — plantas y ciudades
