@@ -8,11 +8,15 @@ export const CLAVE_CAMPANA = 'gainco_empleos_campana'
 export const CLAVES_CAMPANA = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']
 const MAX = 150
 
-// Sin caracteres de control, sin espacios en los bordes, recortada a 150; vacía = no hay dato.
-// No pasa a minúsculas: se guarda como llegó.
+// Orden: 1) sin sustitutos UTF-16 sueltos (sin lookbehind: Safari < 16.4 no parsea el literal y
+// rompería todo el módulo; Array.from recorre por puntos de código y deja el suelto solo);
+// 2) sin control (Cc), formato/ancho cero/bidi (Cf) ni U+2028/2029; 3) trim; 4) recorte a 150
+// PUNTOS DE CÓDIGO (jamás parte un emoji); vacía = no hay dato. No pasa a minúsculas.
+const INVISIBLES = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
 export function saneaValor(v) {
   if (typeof v !== 'string') return null
-  const s = v.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, MAX).trim()
+  const sinSueltos = Array.from(v).filter((c) => { const n = c.codePointAt(0); return n < 0xd800 || n > 0xdfff }).join('')
+  const s = Array.from(sinSueltos.replace(INVISIBLES, '').trim()).slice(0, MAX).join('').trim()
   return s || null
 }
 

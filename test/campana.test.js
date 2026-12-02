@@ -26,6 +26,20 @@ test('saneaValor: control fuera, trim, 150, vacío o no-cadena = nada', () => {
   for (const raro of [null, undefined, 5, {}, [], true]) assert.equal(saneaValor(raro), null)
 })
 
+test('saneaValor: invisibles, bidi, sustitutos sueltos y emojis', () => {
+  assert.equal(saneaValor('\u200B\u200B \u2060\uFEFF'), null)
+  assert.equal(saneaValor('\u202Efacebook'), 'facebook')
+  assert.equal(saneaValor('a\u2028b\u2029c\u0085d'), 'abcd')
+  assert.equal(saneaValor('a\uD800b'), 'ab')
+  assert.equal(saneaValor('a\uDC00b'), 'ab')
+  assert.equal(saneaValor('\uD83D'), null)
+  assert.equal(saneaValor('\u{1F600}'), '\u{1F600}')
+  assert.equal(saneaValor('x\u{1F600}y'), 'x\u{1F600}y')
+  const r = saneaValor('\u{1F600}'.repeat(151))
+  assert.equal(r, '\u{1F600}'.repeat(150))
+  assert.equal(Array.from(r).length, 150)
+})
+
 test('captura: guarda las presentes, saneadas, bajo una sola clave', () => {
   limpia()
   capturaCampana('?utm_source=facebook&utm_medium=paid_social&utm_campaign=prueba&utm_content=img-a&otra=1&fbclid=zz')
