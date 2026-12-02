@@ -6,8 +6,10 @@
 //   la URL ni en el DOM. Se quita de la barra con `replaceState` antes de pedir nada. Única
 //   excepción (contrato §2, dueño 1 dic): mientras el selector de archivos está abierto, el token
 //   se guarda en sessionStorage en una clave PROPIA (`enlaceDocs`, 10 min; `app.js` no la conoce
-//   y no la borra), porque Android puede recargar la página al abrir la cámara. Se borra en cuanto la página sigue viva (change, cancel, foco,
-//   visibilidad, pageshow) y al arrancar con él, ANTES de pedir nada (se usa una sola vez).
+//   y no la borra), porque Android puede recargar la página al abrir la cámara. Se borra en
+//   cuanto la página sigue viva (change, cancel, foco, visibilidad, pageshow), en `pagehide` con
+//   la página a la vista (recarga o navegación voluntaria) y al arrancar con él, ANTES de pedir
+//   nada (se usa una sola vez).
 // - No toca la postulación de ese teléfono (borrador, token, «¿Eres …?»): `main.js` arranca esta
 //   vista EN LUGAR de `arranca()` de la postulación.
 // - Pinta la lista que manda el servidor (no el catálogo fijo), primero lo que falta o hay que
@@ -73,6 +75,8 @@ let archivoInput
 let pendiente = null
 let enVuelo = 0
 let hubConcurrencia = false
+// Un 400 llegó con otras subidas en vuelo: el re-GET se hace cuando `enVuelo` vuelva a 0.
+let debeRecargar = false
 let alSeguir = null
 
 export const esEnlaceDocumentos = () => /^#d=/.test(location.hash || '')
@@ -315,6 +319,7 @@ async function intenta(k) {
       delete C.subidas[k]
       C.aviso = T.yaRecibido
       avisa(T.yaRecibido)
+      if (enVuelo === 0) debeRecargar = false
       await cargar(false)
       return
     }
@@ -323,17 +328,27 @@ async function intenta(k) {
     avisa(m.msg)
     if (m.recarga) {
       // 400 VALIDATION_ERROR: re-GET silencioso; el mensaje de la casilla se queda.
-      if (await recargaSilenciosa()) return
-      if (enVuelo === 0) hubConcurrencia = false
+      if (enVuelo > 0) debeRecargar = true
+      else {
+        debeRecargar = false
+        if (await recargaSilenciosa()) return
+        hubConcurrencia = false
+      }
       repintaDocs()
       return
+    }
+    // Otro error de esta subida: si un 400 anterior esperaba el re-GET y ya no queda nada en vuelo, se hace ahora.
+    if (enVuelo === 0 && debeRecargar) {
+      debeRecargar = false
+      if (await recargaSilenciosa()) return
     }
     repintaDocs()
     return
   }
   enVuelo -= 1
-  if (enVuelo === 0 && hubConcurrencia) {
+  if (enVuelo === 0 && (hubConcurrencia || debeRecargar)) {
     hubConcurrencia = false
+    debeRecargar = false
     try {
       C.data = await apiCandidatura.documentos(C.token)
     } catch {
@@ -398,6 +413,11 @@ function escucha() {
   archivoInput.addEventListener('cancel', () => soltarMarca(false))
   window.addEventListener('focus', () => soltarMarca(true))
   window.addEventListener('pageshow', () => soltarMarca(true))
+  // Recarga o navegación voluntaria con la página a la vista: el token no se queda. Si Android
+  // descarta la pestaña con la cámara abierta, la página ya está oculta y la clave se conserva.
+  window.addEventListener('pagehide', () => {
+    if (document.visibilityState === 'visible') soltarMarca(false)
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') soltarMarca(true)
   })
@@ -419,7 +439,7 @@ function prepara() {
 
 // ======================= Arranque =======================
 
-// `recuperado`: token que traía la marca de cámara (recarga de Android); el `#d=` nuevo gana.
+// `recuperado`: token guardado en `enlaceDocs` (recarga de Android); el `#d=` nuevo gana.
 export function arrancaCandidatura(recuperado = null) {
   prepara()
   window.__empleosCandidatura = true
@@ -439,7 +459,7 @@ export function arrancaCandidatura(recuperado = null) {
   cargar(true)
 }
 
-// Arranque sin `#d=`: si la marca de cámara trae un token válido, se usa una vez (la marca se
+// Arranque sin `#d=`: si `enlaceDocs` trae un token válido y vigente, se usa una vez (las dos claves se
 // borra antes de pedir nada) y la vista sigue con su GET normal. Devuelve true si arrancó.
 export function recuperaCandidatura() {
   if (esEnlaceDocumentos() || window.__empleosSinSoporte) return false
