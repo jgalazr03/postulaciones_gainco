@@ -122,7 +122,9 @@ function vista(p) {
 }
 
 const PERMITIDAS = ['vacante_id', 'puesto_interes_otro', 'ciudad_interes', 'nombre', 'telefono', 'fecha_nacimiento',
-  'primer_empleo', 'experiencia_laboral', 'experiencia_anios', 'experiencia_detalle', 'acepta_aviso', 'aviso_version', 'website', 'token']
+  'primer_empleo', 'experiencia_laboral', 'experiencia_anios', 'experiencia_detalle', 'acepta_aviso', 'aviso_version', 'website', 'token',
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_content']
+const CAMPANA = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']
 
 // Mismos mínimos y máximos que `empleos.schema.js` (texto recortado y con espacios colapsados).
 const largo = (s) => String(s).trim().replace(/\s+/g, ' ').length
@@ -130,7 +132,10 @@ const textoOk = (s, min, max) => typeof s === 'string' && largo(s) >= min && lar
 
 function validaAlta(b) {
   if (!b || typeof b !== 'object') invalido('Cuerpo inválido')
-  const permitidas = escenario() === 'viejo' ? PERMITIDAS.filter((k) => k !== 'token') : PERMITIDAS
+  // `viejo` = anterior al alta con token (y, por tanto, a la campaña); `sincampana` = sólo anterior a la campaña.
+  const esc = escenario()
+  const permitidas = esc === 'viejo' ? PERMITIDAS.filter((k) => k !== 'token' && !CAMPANA.includes(k))
+    : esc === 'sincampana' ? PERMITIDAS.filter((k) => !CAMPANA.includes(k)) : PERMITIDAS
   const sobra = Object.keys(b).filter((k) => !permitidas.includes(k))
   if (sobra.length) invalido(`Unrecognized key: "${sobra[0]}"`, '', 'unrecognized_keys')
   if (b.token !== undefined && typeof b.token !== 'string') invalido('Token inválido', 'token')
@@ -266,6 +271,8 @@ export function crearMock() {
       if (!abiertas) falla(503, 'POSTULACIONES_PAUSADAS', 'Postulaciones en pausa')
       if (json && json.website) return { token: nuevoToken(), postulacion: vista({ nombre: json.nombre || 'x', puesto: '', archivos: {} }) }
       validaAlta(json)
+      // Sólo para pruebas: deja ver lo que recibió el «servidor» (nunca existe en producción).
+      ;(globalThis.__empleosMockAltas ||= []).push(JSON.parse(JSON.stringify(json)))
       const datos = {
         nombre: json.nombre.trim(), fecha_nacimiento: json.fecha_nacimiento,
         puesto: json.vacante_id ? VACANTES.find((v) => v.id === json.vacante_id).titulo : json.puesto_interes_otro.trim(),
