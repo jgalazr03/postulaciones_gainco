@@ -3,20 +3,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, tokenDeMarca, recuperaToken, TEXTOS_MOTIVO,
+  tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, tokenDeEnlace, recuperaToken, soltarTodo, TEXTOS_MOTIVO,
 } from '../src/empleos/candidatura-logica.js'
 
 const TOKEN = 'ab12'.repeat(16)
 
-// Doble de `camara` (almacen.js): misma forma, en memoria; `t` como en el real.
-function camaraFalsa() {
-  let v = null
-  return {
-    leer: () => v,
-    guardar: (c) => { v = { ...c, t: Date.now() } },
-    borrar: () => { v = null },
-  }
-}
+// `almacen.js` real (sessionStorage de mentira y reloj controlado): comprueba la vigencia de verdad.
+const mem = new Map()
+globalThis.window = { sessionStorage: { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) } }
+const { camara, enlaceDocs } = await import('../src/empleos/almacen.js')
+const CLAVE_DOCS = 'gainco_empleos_docs_v1'
+const CLAVE_CAMARA = 'gainco_empleos_camara_v1'
+const ahora = Date.now
+const conReloj = (fn, ms) => { Date.now = () => ahora() + ms; try { return fn() } finally { Date.now = ahora } }
+const limpia = () => mem.clear()
 
 test('tokenValido: 64 hexadecimales y nada más', () => {
   assert.equal(tokenValido(TOKEN), true)
@@ -24,35 +24,75 @@ test('tokenValido: 64 hexadecimales y nada más', () => {
   for (const x of [null, undefined, 5, '', 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64), ` ${TOKEN}`, {}]) assert.equal(tokenValido(x), false)
 })
 
-test('la marca guarda el token válido y lo devuelve', () => {
-  const c = camaraFalsa()
-  guardaMarca(c, { clave: 'curp', parte: 1, token: TOKEN })
-  assert.equal(c.leer().token, TOKEN)
-  assert.equal(tokenDeMarca(c.leer()), TOKEN)
+test('al tocar «Subir»: el token va a su clave propia y la marca camara va SIN token', () => {
+  limpia()
+  guardaMarca(camara, enlaceDocs, { clave: 'curp', parte: 1, token: TOKEN })
+  assert.equal(enlaceDocs.leer().token, TOKEN)
+  assert.equal('token' in camara.leer(), false)
+  assert.equal(camara.leer().v, 'candidatura')
+  assert.doesNotMatch(mem.get(CLAVE_CAMARA), new RegExp(TOKEN))
 })
 
-test('una marca sin token válido no lo guarda ni lo recupera', () => {
-  const c = camaraFalsa()
-  guardaMarca(c, { clave: 'curp', parte: 1, token: 'zz' })
-  assert.equal('token' in c.leer(), false)
-  assert.equal(tokenDeMarca(c.leer()), null)
-  assert.equal(tokenDeMarca(null), null)
-  assert.equal(tokenDeMarca({ v: 'otra', token: TOKEN }), null)
+test('token inválido: no se guarda y deja el almacén propio vacío', () => {
+  limpia()
+  enlaceDocs.guardar({ token: TOKEN })
+  guardaMarca(camara, enlaceDocs, { clave: 'curp', parte: 1, token: 'zz' })
+  assert.equal(enlaceDocs.leer(), null)
+  assert.equal(tokenDeEnlace(null), null)
+  assert.equal(tokenDeEnlace({ token: 'zz' }), null)
 })
 
-test('recuperaToken: devuelve el token y borra la marca de una vez', () => {
-  const c = camaraFalsa()
-  guardaMarca(c, { clave: 'ine', parte: 2, token: TOKEN.toUpperCase() })
-  assert.equal(recuperaToken(c), TOKEN)
-  assert.equal(c.leer(), null)
-  assert.equal(recuperaToken(c), null)
+test('recuperaToken: vigente → devuelve el token y borra las DOS claves (uso único)', () => {
+  limpia()
+  guardaMarca(camara, enlaceDocs, { clave: 'ine', parte: 2, token: TOKEN.toUpperCase() })
+  assert.equal(recuperaToken(camara, enlaceDocs), TOKEN)
+  assert.equal(mem.has(CLAVE_DOCS), false)
+  assert.equal(mem.has(CLAVE_CAMARA), false)
+  assert.equal(recuperaToken(camara, enlaceDocs), null)
 })
 
-test('recuperaToken: marca sin token válido se deja (la pantalla «perdida» la usa)', () => {
-  const c = camaraFalsa()
-  guardaMarca(c, { clave: 'ine', parte: 2 })
-  assert.equal(recuperaToken(c), null)
-  assert.equal(c.leer().v, 'candidatura')
+test('recuperaToken: a los 11 minutos ya no se recupera; la marca camara (30 min) sigue para «perdida»', () => {
+  limpia()
+  guardaMarca(camara, enlaceDocs, { clave: 'ine', parte: 2, token: TOKEN })
+  assert.equal(conReloj(() => recuperaToken(camara, enlaceDocs), 11 * 60 * 1000), null)
+  assert.equal(mem.has(CLAVE_DOCS), false)
+  assert.equal(conReloj(() => camara.leer().v, 11 * 60 * 1000), 'candidatura')
+})
+
+test('recuperaToken: a los 9 minutos todavía vale', () => {
+  limpia()
+  guardaMarca(camara, enlaceDocs, { clave: 'ine', parte: 2, token: TOKEN })
+  assert.equal(conReloj(() => recuperaToken(camara, enlaceDocs), 9 * 60 * 1000), TOKEN)
+})
+
+test('recuperaToken: sin token (sólo marca camara) → null y la marca se deja', () => {
+  limpia()
+  camara.guardar({ v: 'candidatura', clave: 'ine', parte: 2 })
+  assert.equal(recuperaToken(camara, enlaceDocs), null)
+  assert.equal(camara.leer().v, 'candidatura')
+})
+
+test('recuperaToken: almacén propio con basura se borra y no se recupera', () => {
+  limpia()
+  mem.set(CLAVE_DOCS, JSON.stringify({ token: 'no-es-token', t: Date.now() }))
+  assert.equal(recuperaToken(camara, enlaceDocs), null)
+  assert.equal(mem.has(CLAVE_DOCS), false)
+  mem.set(CLAVE_DOCS, '{rota')
+  assert.equal(recuperaToken(camara, enlaceDocs), null)
+})
+
+test('soltarTodo borra las dos claves', () => {
+  limpia()
+  guardaMarca(camara, enlaceDocs, { clave: 'curp', parte: 1, token: TOKEN })
+  soltarTodo(camara, enlaceDocs)
+  assert.equal(mem.size, 0)
+})
+
+test('un oyente ajeno que borra `camara` no toca el almacén propio', () => {
+  limpia()
+  guardaMarca(camara, enlaceDocs, { clave: 'curp', parte: 1, token: TOKEN })
+  camara.borrar() // lo que hace app.js al recibir `focus`
+  assert.equal(enlaceDocs.leer().token, TOKEN)
 })
 
 test('textoMotivo: sólo con «repetir» y sólo los dos motivos conocidos', () => {

@@ -5,8 +5,8 @@
 // - El token vive en memoria (la variable `C.token`): nunca en localStorage, en el historial, en
 //   la URL ni en el DOM. Se quita de la barra con `replaceState` antes de pedir nada. Única
 //   excepción (contrato §2, dueño 1 dic): mientras el selector de archivos está abierto, el token
-//   se guarda en sessionStorage junto a la marca de cámara, porque Android puede recargar la
-//   página al abrir la cámara. Se borra en cuanto la página sigue viva (change, cancel, foco,
+//   se guarda en sessionStorage en una clave PROPIA (`enlaceDocs`, 10 min; `app.js` no la conoce
+//   y no la borra), porque Android puede recargar la página al abrir la cámara. Se borra en cuanto la página sigue viva (change, cancel, foco,
 //   visibilidad, pageshow) y al arrancar con él, ANTES de pedir nada (se usa una sola vez).
 // - No toca la postulación de ese teléfono (borrador, token, «¿Eres …?»): `main.js` arranca esta
 //   vista EN LUGAR de `arranca()` de la postulación.
@@ -14,16 +14,16 @@
 //   repetir. Sin botón de enviar: cada archivo cuenta al subirlo y RH lo revisa.
 // - Al recargar sin el fragmento se pierde la sesión (es lo que pide el contrato): se ve la
 //   portada normal y la vista lo avisa en una línea. Si Android recarga la página al abrir la
-//   cámara, la marca con el token deja seguir donde se quedó; una marca sin token válido cae en
-//   la pantalla «Se cerró la página al abrir la cámara».
+//   cámara, el token guardado deja seguir donde se quedó; sin token válido y vigente, la marca
+//   `camara` lleva a la pantalla «Se cerró la página al abrir la cámara».
 
 import { apiCandidatura } from './api.js'
-import { camara } from './almacen.js'
+import { camara, enlaceDocs } from './almacen.js'
 import { preparaArchivo, esPdf } from './archivos.js'
 import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa } from './papeleria.js'
 import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
-import { tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken } from './candidatura-logica.js'
+import { tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo } from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
 
@@ -126,10 +126,8 @@ function ordenados() {
     .map((d, i) => ({ d, i, r: RANGO[estadoDoc(d)] }))
     .sort((a, b) => a.r - b.r || a.i - b.i)
     // `ayudaServidor`: la ayuda que manda el servidor (sólo texto no vacío) gana a la del sitio.
-    .map((x) => {
-      const ayuda = ayudaServidor(x.d.ayuda)
-      return ayuda ? { ...x.d, ayudaServidor: ayuda } : x.d
-    })
+    // Se escribe siempre la llave: una `ayudaServidor` que llegara del servidor no se cuela.
+    .map((x) => ({ ...x.d, ayudaServidor: ayudaServidor(x.d.ayuda) }))
 }
 
 const listaDocs = () => ordenados().map((d) => tarjetaDoc(d, { subidas: C.subidas, estadoParte, accion: 'c' })).join('')
@@ -220,8 +218,10 @@ async function cargar(cambio = true) {
     C.v = 'lista'
     C.err = null
   } catch (e) {
-    if (e.status === 404) C.v = 'vencido'
-    else {
+    if (e.status === 404) {
+      C.v = 'vencido'
+      enlaceDocs.borrar()
+    } else {
       C.v = 'sinred'
       C.err = e.status === 0 ? null : e.status === 429 ? 'Hay mucha gente entrando ahora. Espera un minuto y vuelve a intentar.' : 'Algo falló de nuestro lado. Intenta de nuevo en un momento.'
     }
@@ -258,6 +258,30 @@ async function subir(clave, parte, file) {
   await intenta(k)
 }
 
+// Cuenta las subidas que dejaron `C.data` al día: un GET que salió antes no debe pisarla.
+let versionData = 0
+
+// Vuelve a pedir la lista sin tumbar la pantalla: si contesta bien se actualiza; 404 → «vencido»
+// (devuelve true); cualquier otro fallo se ignora. Con otras subidas en vuelo no pide nada (el
+// GET de fin de concurrencia lo hará) y una respuesta vieja no pisa una subida más reciente.
+async function recargaSilenciosa() {
+  if (enVuelo > 0) return false
+  const v = versionData
+  try {
+    const data = await apiCandidatura.documentos(C.token)
+    if (v === versionData && enVuelo === 0) C.data = data
+  } catch (e) {
+    if (e && e.status === 404) {
+      C.subidas = {}
+      C.v = 'vencido'
+      enlaceDocs.borrar()
+      pinta(true)
+      return true
+    }
+  }
+  return false
+}
+
 async function intenta(k) {
   const s = C.subidas[k]
   if (!s || !s.prep) return
@@ -272,6 +296,7 @@ async function intenta(k) {
       enviar: (alAvanzar) => apiCandidatura.subir(C.token, clave, Number(parte), s.prep.blob, s.prep.nombre, alAvanzar),
     })
     delete C.subidas[k]
+    versionData += 1
     if (data && Array.isArray(data.documentos)) C.data = data
     const doc = C.data.documentos.find((x) => x.clave === clave)
     avisa(`${doc ? doc.etiqueta : 'Documento'}: ${T.estados.en_revision.toLowerCase()}.`)
@@ -281,6 +306,7 @@ async function intenta(k) {
       // El enlace dejó de valer con la página abierta (caducó, se anuló o se cerró la candidatura).
       C.subidas = {}
       C.v = 'vencido'
+      enlaceDocs.borrar()
       pinta(true)
       return
     }
@@ -296,8 +322,10 @@ async function intenta(k) {
     C.subidas[k] = { ...s, estado: 'error', msg: m.msg, prep: m.prep ? s.prep : null, sinBoton: !!m.sinBoton }
     avisa(m.msg)
     if (m.recarga) {
-      // 400 VALIDATION_ERROR: se vuelve a pedir la lista; el mensaje de la casilla se queda.
-      await cargar(false)
+      // 400 VALIDATION_ERROR: re-GET silencioso; el mensaje de la casilla se queda.
+      if (await recargaSilenciosa()) return
+      if (enVuelo === 0) hubConcurrencia = false
+      repintaDocs()
       return
     }
     repintaDocs()
@@ -321,10 +349,11 @@ const ACCIONES = {
   subir: (el) => {
     pendiente = { clave: el.dataset.clave, parte: Number(el.dataset.parte) }
     C.focoDoc = el.dataset.k
-    // Marca CON el token (sessionStorage, 30 min): si Android recarga la página al abrir la
-    // cámara, el arranque lo recupera una vez. Se borra en cuanto la página sigue viva.
+    // Marca `camara` (sin token) y token en su clave propia (sessionStorage, 10 min): si Android
+    // recarga la página al abrir la cámara, el arranque lo recupera una vez. Se borran en cuanto
+    // la página sigue viva.
     armadoHasta = Date.now() + GRACIA_MS
-    guardaMarca(camara, { clave: pendiente.clave, parte: pendiente.parte, token: C.token })
+    guardaMarca(camara, enlaceDocs, { clave: pendiente.clave, parte: pendiente.parte, token: C.token })
     archivoInput.value = ''
     archivoInput.click()
   },
@@ -340,6 +369,7 @@ const ACCIONES = {
   },
   'ir-empleos': () => {
     window.__empleosCandidatura = false
+    enlaceDocs.borrar()
     C.v = 'fuera'
     if (alSeguir) alSeguir()
   },
@@ -354,7 +384,7 @@ let armadoHasta = 0
 function soltarMarca(conGracia) {
   if (!window.__empleosCandidatura) return
   if (conGracia && Date.now() < armadoHasta) return
-  camara.borrar()
+  soltarTodo(camara, enlaceDocs)
 }
 
 function escucha() {
@@ -398,7 +428,7 @@ export function arrancaCandidatura(recuperado = null) {
   // El token sale de la barra (y del historial) antes de pedir nada. El estado de la entrada no
   // lo lleva: si se recarga, la sesión se pierde a propósito (teléfono prestado).
   history.replaceState({ candidatura: true }, '', location.pathname + location.search)
-  camara.borrar()
+  soltarTodo(camara, enlaceDocs)
   if (!C.token) {
     C.v = 'vencido'
     pinta(true)
@@ -413,7 +443,7 @@ export function arrancaCandidatura(recuperado = null) {
 // borra antes de pedir nada) y la vista sigue con su GET normal. Devuelve true si arrancó.
 export function recuperaCandidatura() {
   if (esEnlaceDocumentos() || window.__empleosSinSoporte) return false
-  const token = recuperaToken(camara)
+  const token = recuperaToken(camara, enlaceDocs)
   if (!token) return false
   arrancaCandidatura(token)
   return true
@@ -427,7 +457,7 @@ export function candidaturaPerdida() {
 
 export function muestraCandidaturaPerdida(seguir) {
   prepara()
-  camara.borrar()
+  soltarTodo(camara, enlaceDocs)
   alSeguir = seguir
   C.v = 'perdida'
   pinta(true)

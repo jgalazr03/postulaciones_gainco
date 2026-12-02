@@ -26,21 +26,31 @@ export function ayudaServidor(ayuda) {
 // 400 `VALIDATION_ERROR` en la subida (§3.3): error genérico y volver a pedir el GET.
 export const esErrorDeValidacion = (e) => !!e && e.status === 400 && e.code === 'VALIDATION_ERROR'
 
-// Marca de «abrí el selector» (sessionStorage, vigencia en `camara`). Lleva el token para que
-// la recarga de Android no pierda la sesión; se borra en cuanto la página sigue viva.
-export function guardaMarca(camara, { clave, parte, token }) {
-  camara.guardar({ v: 'candidatura', clave, parte, ...(tokenValido(token) ? { token } : {}) })
+// Al tocar «Subir»: la marca `camara` (sin token, sirve a la pantalla «perdida») y, en su
+// clave propia, el token (sessionStorage; se borra en cuanto la página sigue viva).
+export function guardaMarca(camara, enlaceDocs, { clave, parte, token }) {
+  camara.guardar({ v: 'candidatura', clave, parte })
+  if (tokenValido(token)) enlaceDocs.guardar({ token })
+  else enlaceDocs.borrar()
 }
 
-// Token de la marca vigente, o null (sin marca, de otra vista o sin token válido).
-export function tokenDeMarca(marca) {
-  return marca && marca.v === 'candidatura' && tokenValido(marca.token) ? marca.token.toLowerCase() : null
+// Token del almacén propio vigente, o null.
+export function tokenDeEnlace(c) {
+  return c && tokenValido(c.token) ? c.token.toLowerCase() : null
 }
 
-// Recuperación al arrancar sin `#d=`: devuelve el token y borra la marca ANTES de que nadie
-// pida nada. Sin token válido no toca la marca (la pantalla «perdida» la usa y la borra).
-export function recuperaToken(camara) {
-  const t = tokenDeMarca(camara.leer())
-  if (t) camara.borrar()
+// La página sigue viva (o la vista termina): ni la marca ni el token sobran.
+export function soltarTodo(camara, enlaceDocs) {
+  camara.borrar()
+  enlaceDocs.borrar()
+}
+
+// Recuperación al arrancar sin `#d=`: con token válido y vigente se borran las dos claves ANTES
+// de que nadie pida nada y se devuelve el token (uso único). Sin él, la marca `camara` se deja
+// (la pantalla «perdida» la usa y la borra); un almacén propio inválido se borra.
+export function recuperaToken(camara, enlaceDocs) {
+  const t = tokenDeEnlace(enlaceDocs.leer())
+  if (t) soltarTodo(camara, enlaceDocs)
+  else enlaceDocs.borrar()
   return t
 }

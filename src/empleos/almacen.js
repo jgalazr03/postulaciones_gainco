@@ -4,6 +4,7 @@
 const CLAVE_TOKEN = 'gainco_empleos_token_v1'
 const CLAVE_BORRADOR = 'gainco_empleos_borrador_v1'
 const CLAVE_CAMARA = 'gainco_empleos_camara_v1'
+const CLAVE_DOCS = 'gainco_empleos_docs_v1'
 
 // El borrador vive en el teléfono, que en planta se presta: a los 30 días se borra solo.
 // `Date.now()` aquí es estado local de interfaz, no un timestamp de negocio.
@@ -57,6 +58,11 @@ export const borrador = {
   borrar: () => escribe(CLAVE_BORRADOR, null),
 }
 
+// Vigencia del token de «Tus documentos» guardado mientras el selector de archivos está abierto:
+// 10 min (teléfono prestado: la pestaña descartada se restaura con sessionStorage). Decisión
+// PROVISIONAL del orquestador, por confirmar con el dueño; la marca `camara` sigue en 30 min.
+const VIGENCIA_DOCS = 10 * 60 * 1000
+
 // Qué documento se estaba subiendo cuando se abrió el selector (cámara). Si Android cierra la
 // pestaña al abrir la cámara, al recargar se sabe a qué vista volver y qué decir junto al
 // documento. sessionStorage: sobrevive a que Chrome descarte la pestaña, no a cerrarla.
@@ -72,4 +78,21 @@ export const camara = {
   },
   guardar: (c) => escribe(CLAVE_CAMARA, { ...c, t: Date.now() }, 'sessionStorage'),
   borrar: () => escribe(CLAVE_CAMARA, null, 'sessionStorage'),
+}
+
+// Token de la vista «Tus documentos» (candidatura de Reclutamiento) mientras el selector está
+// abierto, en una clave PROPIA: la postulación (`app.js`) no la conoce y por eso no la borra con
+// sus oyentes de foco. Forma `{ token, t }`. Contrato CONTRATO-VISTA-CANDIDATURA-E3.md §2.
+export const enlaceDocs = {
+  leer: () => {
+    const c = lee(CLAVE_DOCS, 'sessionStorage')
+    if (!c || typeof c !== 'object' || typeof c.t !== 'number' || typeof c.token !== 'string') return null
+    if (Date.now() - c.t > VIGENCIA_DOCS) {
+      escribe(CLAVE_DOCS, null, 'sessionStorage')
+      return null
+    }
+    return c
+  },
+  guardar: (c) => escribe(CLAVE_DOCS, { ...c, t: Date.now() }, 'sessionStorage'),
+  borrar: () => escribe(CLAVE_DOCS, null, 'sessionStorage'),
 }
