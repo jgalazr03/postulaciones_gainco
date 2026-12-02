@@ -28,7 +28,9 @@ const AYUDA_DOC = [
 // Documento que el catálogo pide por dos lados (aunque ahora baste un PDF).
 export const esDeDosLados = (doc) => doc.partes_requeridas === 2 || doc.partes.length === 2
 
+// `doc.ayudaServidor` (sólo la pone la vista de candidatura, ya validada) gana a la del sitio.
 export function ayudaDoc(doc) {
+  if (typeof doc.ayudaServidor === 'string' && doc.ayudaServidor) return doc.ayudaServidor
   if (doc.obligatorio && esDeDosLados(doc)) return 'Tiene dos lados: toma una foto de cada uno. Si la tienes en PDF, súbela completa en el primero.'
   if (esDeDosLados(doc)) return 'Por los dos lados, o un PDF con los dos.'
   for (const [re, t] of AYUDA_DOC) if (re.test(doc.etiqueta) || re.test(doc.clave)) return t

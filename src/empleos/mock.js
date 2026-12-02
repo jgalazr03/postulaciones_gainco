@@ -186,6 +186,12 @@ const ESCENARIOS_CAND = {
   e: { nombre: 'Ana', caduca_el: '2026-12-14', docs: NEMAK(['en_revision', 'en_revision', 'repetir', 'en_revision', 'en_revision', 'en_revision']) },
   f: { nombre: 'Pedro', caduca_el: '2026-12-10', docs: [docCand('acta_nacimiento', 'Acta de nacimiento', 1, ['falta']), docCand('curp', 'CURP', 1, ['falta']), docCand('fotografia', 'Fotografía', 1, ['falta'])] },
   0: { nombre: 'Rosa', caduca_el: '2026-12-14', docs: NEMAK(['falta', 'falta', 'falta', 'falta', 'falta', 'falta']), tope: true },
+  // Contrato v0.3: `ayuda` por documento, `motivo` por parte en «repetir» y 400 VALIDATION_ERROR.
+  1: { nombre: 'Elena', caduca_el: '2026-12-14', docs: NEMAK(['falta', 'falta', 'falta', 'falta', 'falta', 'falta']), ayudas: { curp: 'Descárgala en gob.mx/curp.', comprobante_domicilio: 'Que sea de los últimos 3 meses <b>y</b> a tu nombre.', ine: 'Sin micas ni fundas.' } },
+  2: { nombre: 'Marta', caduca_el: '2026-12-14', docs: NEMAK(['en_revision', 'en_revision', 'en_revision', 'en_revision', 'en_revision', 'en_revision']), motivos: { acta_nacimiento: ['no_se_lee'] }, repetirDe: ['acta_nacimiento'] },
+  3: { nombre: 'Raúl', caduca_el: '2026-12-14', docs: NEMAK(['en_revision', 'en_revision', 'en_revision', 'en_revision', 'en_revision', 'en_revision']), motivos: { curp: ['otra_cosa'] }, repetirDe: ['curp'] },
+  4: { nombre: 'Sara', caduca_el: '2026-12-14', docs: NEMAK(['en_revision', 'en_revision', 'en_revision', 'en_revision', 'en_revision', 'en_revision']), motivos: { curp: ['inventado_por_el_servidor'], acta_nacimiento: ['no_se_lee'] }, repetirDe: ['curp'] },
+  5: { nombre: 'Iván', caduca_el: '2026-12-14', docs: NEMAK(['falta', 'falta', 'falta', 'falta', 'falta', 'falta']), validacion: true },
 }
 const PEOR = ['repetir', 'falta', 'en_revision', 'recibido']
 
@@ -204,8 +210,16 @@ function leeCandidatura(token) {
   const e = ESCENARIOS_CAND[token[0]]
   if (!e) return null
   const c = {
-    nombre: e.nombre, caduca_el: e.caduca_el, confirmaAlSubir: e.confirmaAlSubir || null, tope: !!e.tope,
-    docs: e.docs.map((d) => ({ clave: d.clave, etiqueta: d.etiqueta, partes: d.estados.map((st, i) => ({ parte: i + 1, estado: st, es_pdf: false })) })),
+    nombre: e.nombre, caduca_el: e.caduca_el, confirmaAlSubir: e.confirmaAlSubir || null, tope: !!e.tope, validacion: !!e.validacion,
+    docs: e.docs.map((d) => ({
+      clave: d.clave, etiqueta: d.etiqueta,
+      ...(e.ayudas && e.ayudas[d.clave] !== undefined ? { ayuda: e.ayudas[d.clave] } : {}),
+      partes: d.estados.map((st, i) => {
+        const repite = (e.repetirDe || []).includes(d.clave)
+        const mot = e.motivos && e.motivos[d.clave] && e.motivos[d.clave][i]
+        return { parte: i + 1, estado: repite && i === 0 ? 'repetir' : st, es_pdf: false, ...(mot ? { motivo: mot } : {}) }
+      }),
+    })),
   }
   todas[token] = c
   localStorage.setItem(CLAVE_CAND, JSON.stringify(todas))
@@ -221,10 +235,10 @@ function guardaCandidatura(token, c) {
 function vistaCandidatura(c) {
   const documentos = c.docs.map((d) => {
     const requeridas = d.partes.length === 2 && d.partes[0].es_pdf && d.partes[0].estado !== 'falta' ? 1 : d.partes.length
-    const partes = d.partes.map((p) => ({ parte: p.parte, subido: p.estado === 'en_revision' || p.estado === 'recibido', es_pdf: p.es_pdf, estado: p.estado }))
+    const partes = d.partes.map((p) => ({ parte: p.parte, subido: p.estado === 'en_revision' || p.estado === 'recibido', es_pdf: p.es_pdf, estado: p.estado, ...(p.motivo !== undefined ? { motivo: p.motivo } : {}) }))
     const cuentan = partes.slice(0, requeridas)
     const estado = cuentan.map((p) => p.estado).sort((x, y) => PEOR.indexOf(x) - PEOR.indexOf(y))[0]
-    return { clave: d.clave, etiqueta: d.etiqueta, obligatorio: true, partes_requeridas: requeridas, completo: cuentan.every((p) => p.estado === 'recibido'), estado, partes }
+    return { clave: d.clave, etiqueta: d.etiqueta, ...(d.ayuda !== undefined ? { ayuda: d.ayuda } : {}), obligatorio: true, partes_requeridas: requeridas, completo: cuentan.every((p) => p.estado === 'recibido'), estado, partes }
   })
   return { nombre: c.nombre, caduca_el: c.caduca_el, completo: documentos.every((d) => d.completo), documentos }
 }
@@ -345,6 +359,7 @@ export function crearMock() {
     const p = d && d.partes.find((x) => x.parte === parte)
     if (!p) invalido('clave o parte inválida', 'clave')
     if (c.tope) falla(422, 'TOPE_DE_ARCHIVOS', 'Tope de archivos')
+    if (c.validacion) falla(400, 'VALIDATION_ERROR', 'Datos inválidos')
     if (c.confirmaAlSubir === d.clave) {
       // RH confirmó esta casilla mientras el candidato tenía la página abierta.
       d.partes.forEach((x) => (x.estado = 'recibido'))

@@ -16,7 +16,7 @@ import '@material/web/ripple/ripple.js'
 
 import './empleos/empleos.css'
 import { arranca } from './empleos/app.js'
-import { esEnlaceDocumentos, arrancaCandidatura, candidaturaPerdida, muestraCandidaturaPerdida } from './empleos/candidatura.js'
+import { esEnlaceDocumentos, arrancaCandidatura, candidaturaPerdida, muestraCandidaturaPerdida, recuperaCandidatura } from './empleos/candidatura.js'
 
 // `/d/<token>` (alternativa al fragmento, CONTRATO-VISTA-CANDIDATURA-E3.md): el token pasa al
 // fragmento ANTES de pedir nada y la dirección queda en `/`; de ahí sigue igual que `#d=`.
@@ -26,7 +26,9 @@ if (rutaD) history.replaceState(null, '', '/' + location.search + '#d=' + rutaD[
 // `#d=<token>`: enlace de documentos de una candidatura de Reclutamiento. Esa vista arranca EN
 // LUGAR de la postulación: no lee ni toca el borrador ni el token de postulación del teléfono.
 if (esEnlaceDocumentos()) arrancaCandidatura()
-else if (candidaturaPerdida()) muestraCandidaturaPerdida(() => arranca())
+else if (recuperaCandidatura()) {
+  // Android recargó al abrir la cámara: la vista siguió con el token de la marca.
+} else if (candidaturaPerdida()) muestraCandidaturaPerdida(() => arranca())
 else arranca()
 
 // Si el enlace se abre en una pestaña donde el sitio ya corre (sólo cambia el fragmento), no

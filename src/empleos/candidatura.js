@@ -1,17 +1,21 @@
 // Vista «Tus documentos» para una candidatura de Reclutamiento que entra por el enlace de
 // WhatsApp `https://empleos.gainco.mx/#d=<token>` (Suite/.agent-workspace/empleos-publico/
-// CONTRATO-VISTA-CANDIDATURA-E3.md, v0.1).
+// CONTRATO-VISTA-CANDIDATURA-E3.md, v0.3).
 //
-// - El token vive SÓLO en memoria (la variable `C.token`): nunca en localStorage, sessionStorage
-//   ni en el historial. Se quita de la barra con `replaceState` antes de pedir nada.
+// - El token vive en memoria (la variable `C.token`): nunca en localStorage, en el historial, en
+//   la URL ni en el DOM. Se quita de la barra con `replaceState` antes de pedir nada. Única
+//   excepción (contrato §2, dueño 1 dic): mientras el selector de archivos está abierto, el token
+//   se guarda en sessionStorage junto a la marca de cámara, porque Android puede recargar la
+//   página al abrir la cámara. Se borra en cuanto la página sigue viva (change, cancel, foco,
+//   visibilidad, pageshow) y al arrancar con él, ANTES de pedir nada (se usa una sola vez).
 // - No toca la postulación de ese teléfono (borrador, token, «¿Eres …?»): `main.js` arranca esta
 //   vista EN LUGAR de `arranca()` de la postulación.
 // - Pinta la lista que manda el servidor (no el catálogo fijo), primero lo que falta o hay que
 //   repetir. Sin botón de enviar: cada archivo cuenta al subirlo y RH lo revisa.
 // - Al recargar sin el fragmento se pierde la sesión (es lo que pide el contrato): se ve la
-//   portada normal y la vista lo avisa en una línea («vuelve a tocar el enlace»). Si Android
-//   recarga la página al abrir la cámara, una marca en sessionStorage SIN el token permite decir
-//   qué pasó en vez de dejar al candidato en la portada sin explicación.
+//   portada normal y la vista lo avisa en una línea. Si Android recarga la página al abrir la
+//   cámara, la marca con el token deja seguir donde se quedó; una marca sin token válido cae en
+//   la pantalla «Se cerró la página al abrir la cámara».
 
 import { apiCandidatura } from './api.js'
 import { camara } from './almacen.js'
@@ -19,6 +23,7 @@ import { preparaArchivo, esPdf } from './archivos.js'
 import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa } from './papeleria.js'
 import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
+import { tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken } from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
 
@@ -43,7 +48,7 @@ export const TEXTOS_CANDIDATURA = {
   perdidaSub: 'Vuelve a entrar desde el mensaje de WhatsApp que te mandamos. Para la foto, tómala con la cámara de tu teléfono y luego elígela de la galería.',
   irEmpleos: 'Ir a la página de empleos',
   yaRecibido: 'Recursos Humanos ya había recibido este documento.',
-  tope: 'Ya subiste muchos archivos. Escríbenos por WhatsApp.',
+  tope: 'Ya subiste muchos archivos. Mándanos las fotos por el mismo WhatsApp donde te llegó el mensaje.',
   estados: { falta: 'Falta', en_revision: 'En revisión', recibido: 'Recibido', repetir: 'Vuelve a tomarla' },
 }
 const T = TEXTOS_CANDIDATURA
@@ -97,7 +102,7 @@ function estadoParte(doc, parte) {
   const e = estadoConocido(parte.estado || (parte.subido ? 'en_revision' : 'falta'))
   if (e === 'recibido') return { texto: T.estados.recibido, rol: 'positivo', boton: null }
   if (e === 'en_revision') return { texto: T.estados.en_revision, rol: 'informativo', boton: 'cambiar' }
-  if (e === 'repetir') return { texto: T.estados.repetir, rol: 'advertencia', boton: 'subir' }
+  if (e === 'repetir') return { texto: textoMotivo(e, parte.motivo) || T.estados.repetir, rol: 'advertencia', boton: 'subir' }
   return { texto: esDeDosLados(doc) ? T.estados.falta : ayudaDoc(doc), rol: 'neutro', boton: 'subir' }
 }
 
@@ -120,7 +125,11 @@ function ordenados() {
   return C.data.documentos
     .map((d, i) => ({ d, i, r: RANGO[estadoDoc(d)] }))
     .sort((a, b) => a.r - b.r || a.i - b.i)
-    .map((x) => x.d)
+    // `ayudaServidor`: la ayuda que manda el servidor (sólo texto no vacío) gana a la del sitio.
+    .map((x) => {
+      const ayuda = ayudaServidor(x.d.ayuda)
+      return ayuda ? { ...x.d, ayudaServidor: ayuda } : x.d
+    })
 }
 
 const listaDocs = () => ordenados().map((d) => tarjetaDoc(d, { subidas: C.subidas, estadoParte, accion: 'c' })).join('')
@@ -222,6 +231,7 @@ async function cargar(cambio = true) {
 }
 
 function mensajeError(e) {
+  if (esErrorDeValidacion(e)) return { msg: mensajeSubida(), prep: false, recarga: true }
   if (e && e.code === 'TOPE_DE_ARCHIVOS') return { msg: T.tope, prep: false, sinBoton: true }
   if (e && (e.status === 413 || e.code === 'ARCHIVO_MUY_GRANDE')) return { msg: mensajeSubida({ code: 'MUY_GRANDE' }), prep: false }
   if (e && (e.status === 415 || e.code === 'ARCHIVO_NO_ADMITIDO')) return { msg: mensajeSubida({ status: 415 }), prep: false }
@@ -285,6 +295,11 @@ async function intenta(k) {
     const m = mensajeError(e)
     C.subidas[k] = { ...s, estado: 'error', msg: m.msg, prep: m.prep ? s.prep : null, sinBoton: !!m.sinBoton }
     avisa(m.msg)
+    if (m.recarga) {
+      // 400 VALIDATION_ERROR: se vuelve a pedir la lista; el mensaje de la casilla se queda.
+      await cargar(false)
+      return
+    }
     repintaDocs()
     return
   }
@@ -306,8 +321,10 @@ const ACCIONES = {
   subir: (el) => {
     pendiente = { clave: el.dataset.clave, parte: Number(el.dataset.parte) }
     C.focoDoc = el.dataset.k
-    // Marca SIN el token: sólo sirve para explicar qué pasó si Android recarga la página.
-    camara.guardar({ v: 'candidatura', clave: pendiente.clave, parte: pendiente.parte })
+    // Marca CON el token (sessionStorage, 30 min): si Android recarga la página al abrir la
+    // cámara, el arranque lo recupera una vez. Se borra en cuanto la página sigue viva.
+    armadoHasta = Date.now() + GRACIA_MS
+    guardaMarca(camara, { clave: pendiente.clave, parte: pendiente.parte, token: C.token })
     archivoInput.value = ''
     archivoInput.click()
   },
@@ -328,6 +345,18 @@ const ACCIONES = {
   },
 }
 
+// El propio clic en «Subir» puede levantar eventos de foco/visibilidad en el mismo instante en
+// que se abre el selector: se ignoran durante una gracia corta. (`Date.now()` es de interfaz.)
+const GRACIA_MS = 500
+let armadoHasta = 0
+
+// La página sigue viva y el selector se cerró: el token ya está en memoria, la marca sobra.
+function soltarMarca(conGracia) {
+  if (!window.__empleosCandidatura) return
+  if (conGracia && Date.now() < armadoHasta) return
+  camara.borrar()
+}
+
 function escucha() {
   app.addEventListener('click', (e) => {
     if (!window.__empleosCandidatura && C.v !== 'perdida') return
@@ -336,8 +365,15 @@ function escucha() {
     const f = ACCIONES[el.dataset.c]
     if (f) f(el, e)
   })
+  archivoInput.addEventListener('cancel', () => soltarMarca(false))
+  window.addEventListener('focus', () => soltarMarca(true))
+  window.addEventListener('pageshow', () => soltarMarca(true))
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') soltarMarca(true)
+  })
   archivoInput.addEventListener('change', () => {
     if (!window.__empleosCandidatura) return
+    soltarMarca(false)
     const f = archivoInput.files && archivoInput.files[0]
     if (f && pendiente) subir(pendiente.clave, pendiente.parte, f)
     pendiente = null
@@ -353,11 +389,12 @@ function prepara() {
 
 // ======================= Arranque =======================
 
-export function arrancaCandidatura() {
+// `recuperado`: token que traía la marca de cámara (recarga de Android); el `#d=` nuevo gana.
+export function arrancaCandidatura(recuperado = null) {
   prepara()
   window.__empleosCandidatura = true
   if (window.__empleosSinSoporte) return
-  C.token = tokenDelEnlace()
+  C.token = tokenDelEnlace() || (tokenValido(recuperado) ? recuperado.toLowerCase() : null)
   // El token sale de la barra (y del historial) antes de pedir nada. El estado de la entrada no
   // lo lleva: si se recarga, la sesión se pierde a propósito (teléfono prestado).
   history.replaceState({ candidatura: true }, '', location.pathname + location.search)
@@ -372,7 +409,17 @@ export function arrancaCandidatura() {
   cargar(true)
 }
 
-// Android recargó la página al abrir la cámara: el token se perdió (sólo vivía en memoria).
+// Arranque sin `#d=`: si la marca de cámara trae un token válido, se usa una vez (la marca se
+// borra antes de pedir nada) y la vista sigue con su GET normal. Devuelve true si arrancó.
+export function recuperaCandidatura() {
+  if (esEnlaceDocumentos() || window.__empleosSinSoporte) return false
+  const token = recuperaToken(camara)
+  if (!token) return false
+  arrancaCandidatura(token)
+  return true
+}
+
+// Android recargó la página al abrir la cámara y la marca no trae token válido (respaldo).
 export function candidaturaPerdida() {
   const c = camara.leer()
   return !!(c && c.v === 'candidatura')
