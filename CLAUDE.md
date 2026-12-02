@@ -185,7 +185,7 @@ Reglas al tocar esta página: **nada de `inset:`** (Chrome 87), `:has()`, `oklch
 Todos son **públicos** (sin JWT) y llevan rate limit por IP en el backend.
 
 **Documentos de una candidatura de Reclutamiento** (`index.html#d=<token>`, módulo de Reclutamiento del backend; **todavía no existe en el servidor**, se construyó contra el simulado):
-- `GET /api/public/reclutamiento/documentos` y `POST …` (multipart `archivo`, `clave`, `parte`), con `X-Enlace-Documentos: <token>`. 404 = enlace que ya no sirve (sin distinguir causas), 409 = RH ya lo recibió (se vuelve a pedir el `GET`), 413/415/422/429 por casilla. El servidor debe aceptar `X-Enlace-Documentos` en `Access-Control-Allow-Headers` (hoy producción la refleja en el preflight de cualquier ruta)
+- `GET /api/public/reclutamiento/documentos` y `POST …` (multipart `archivo`, `clave`, `parte`), con `X-Enlace-Documentos: <token>`. 404 = enlace que ya no sirve (sin distinguir causas), 409 = RH ya lo recibió (se vuelve a pedir el `GET`), 413/415/422/429 por casilla. El servidor debe aceptar `X-Enlace-Documentos` en `Access-Control-Allow-Headers`: contesta una lista FIJA (`Content-Type, Authorization, X-Idempotency-Key, X-Token-Postulacion, X-Enlace-Documentos`), no refleja la cabecera pedida en el preflight; una cabecera nueva exige añadirla en la CORS del servidor
 
 **Sitio de empleos** (`index.html`, módulo `empleos` del backend, mig. 252):
 - `GET /api/public/empleos/vacantes` — `postulaciones_abiertas`, `aviso_version`, vacantes publicadas
