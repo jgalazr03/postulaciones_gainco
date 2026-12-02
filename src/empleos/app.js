@@ -15,6 +15,7 @@
 // entrada con `replaceState`. Las entradas de una carga anterior de la página no se aceptan.
 
 import { api } from './api.js'
+import { capturaCampana, leeCampana, altaConReintentos } from './campana.js'
 import { slugsDe, resuelveSlug, slugDeRuta, rutaVacante } from './slug.js'
 import { token as tokenGuardado, borrador, camara } from './almacen.js'
 import { preparaArchivo, esPdf } from './archivos.js'
@@ -1032,19 +1033,7 @@ function guardaToken(t) {
 // está usando la página. Un servidor anterior al arreglo no conoce el campo y contesta 400
 // sin campo (clave desconocida): se repite una vez sin él, como antes.
 async function altaApi() {
-  const cuerpo = cuerpoAlta()
-  if (S.token && S.tokenPropio) {
-    try {
-      return await api.crearPostulacion({ ...cuerpo, token: S.token })
-    } catch (e) {
-      const servidorViejo = e.status === 400 && (!e.field || e.field === 'token')
-      if (!servidorViejo) {
-        e.conToken = true
-        throw e
-      }
-    }
-  }
-  return api.crearPostulacion(cuerpo)
+  return altaConReintentos((c) => api.crearPostulacion(c), cuerpoAlta(), S.token && S.tokenPropio ? S.token : null, leeCampana())
 }
 
 async function crearBorrador() {
@@ -1734,6 +1723,7 @@ export async function arranca() {
   // Avisa al guion de arranque de index.html que el JS sí corrió (si no, a los 15 s muestra un aviso).
   window.__empleosVivo = true
   if (window.__empleosSinSoporte) return
+  capturaCampana() // utm_* de la dirección → sessionStorage; nunca lanza
   const b = borrador.leer()
   const cam = camara.leer()
   camInicial = cam
