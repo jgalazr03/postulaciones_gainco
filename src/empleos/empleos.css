@@ -290,6 +290,13 @@ p {
   width: 100%;
 }
 
+/* «Tus documentos»: el botón de WhatsApp va en el flujo, después de la ayuda (no es la acción
+   principal de la lista; fijo le quitaba 81 px de lista a un teléfono de 640). */
+.pie-flujo {
+  display: flex;
+  flex-direction: column;
+}
+
 /* Con la letra grande del teléfono, una etiqueta larga parte en dos renglones en lugar de
    cortarse con «…» (los botones de @material/web traen `nowrap` en el host; afuera gana). */
 md-filled-button,

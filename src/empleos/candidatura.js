@@ -42,7 +42,11 @@ export const TEXTOS_CANDIDATURA = {
   instruccion: 'Toca «Subir» y toma una foto donde se lea todo, o elige el archivo.',
   cierre: 'Listo. Recursos Humanos va a revisar tus documentos.',
   completo: 'Ya recibimos todos tus documentos.',
-  recarga: 'Si cierras esta página, vuelve a entrar desde el mensaje de WhatsApp que te mandamos.',
+  // TEXTOS POR APROBAR (provisionales, tramo 3 del pulido): la ayuda única del pie. El aviso «Si
+  // cierras esta página…» se quitó: quien recarga ya ve la pantalla que se lo dice (tramo 0, P12).
+  ayudaPendiente: '¿Dudas o necesitas más tiempo? Escríbenos.',
+  ayudaTerminado: '¿Dudas? Escríbenos.',
+  ayudaSinWhatsapp: 'Si necesitas más tiempo, pídele a Recursos Humanos que te mande el mensaje otra vez.',
   // PENDIENTE DE APROBACIÓN DEL DUEÑO (contrato §5: «una línea propia»).
   privacidad: 'Usamos tus documentos sólo para tu contratación en GAINCO. Para verlos, corregirlos o borrarlos escribe a info@gainco.mx.',
   // El servidor contesta igual si el enlace caducó, se anuló o los documentos ya se completaron:
@@ -157,15 +161,19 @@ const V = {
       ? ''
       : `<p class="cuenta">${esc(T.cuenta(cuenta))}</p>
       <p class="sub">${plazo ? `${esc(T.plazo(plazo))} ` : ''}${T.instruccion}</p>`
+    // Pie (una regla para las cuatro pantallas): en la lista no hay acción principal, así que
+    // WhatsApp va tonal y EN EL FLUJO, después del último documento; sin WhatsApp, sólo la ayuda.
+    const ayuda = CONTACTO ? (terminado ? T.ayudaTerminado : T.ayudaPendiente) : terminado ? '' : T.ayudaSinWhatsapp
     return `${barra()}<main class="contenido">
       <h1 tabindex="-1">${esc(T.titulo(d.nombre))}</h1>
       ${cierre}
       ${cuentaHtml}
       ${C.aviso ? `<p class="nota">${esc(C.aviso)}</p>` : ''}
       <div class="docs" id="docs">${listaDocs()}</div>
-      <p class="ayuda">${T.recarga}</p>
+      ${ayuda ? `<p class="ayuda">${ayuda}</p>` : ''}
+      ${CONTACTO ? `<div class="pie-flujo">${botonWhatsapp(true)}</div>` : ''}
       <p class="ayuda">${T.privacidad.replace('info@gainco.mx', '<a href="mailto:info@gainco.mx">info@gainco.mx</a>')}</p>
-    </main>${CONTACTO ? `<div class="pie">${botonWhatsapp(true)}</div>` : ''}`
+    </main>`
   },
 
   vencido: () => `${barra()}<main class="contenido centro">
@@ -189,7 +197,7 @@ const V = {
       <span class="circulo">${C.porRecarga ? UI.doc : UI.camara}</span>
       <h1 tabindex="-1">${C.porRecarga ? T.recargadaTitulo : T.perdidaTitulo}</h1>
       <p class="sub">${C.porRecarga ? T.recargadaSub : T.perdidaSub}</p>
-    </main><div class="pie">${botonWhatsapp(false)}<md-filled-tonal-button data-c="ir-empleos">${T.irEmpleos}</md-filled-tonal-button></div>`,
+    </main><div class="pie">${botonWhatsapp(false)}<md-text-button data-c="ir-empleos">${T.irEmpleos}</md-text-button></div>`,
 }
 
 function pinta(cambio) {
