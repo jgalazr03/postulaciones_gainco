@@ -47,8 +47,10 @@ export const TEXTOS_CANDIDATURA = {
   ayudaPendiente: '¿Dudas o necesitas más tiempo? Escríbenos.',
   ayudaTerminado: '¿Dudas? Escríbenos.',
   ayudaSinWhatsapp: 'Si necesitas más tiempo, pídele a Recursos Humanos que te mande el mensaje otra vez.',
-  // PENDIENTE DE APROBACIÓN DEL DUEÑO (contrato §5: «una línea propia»).
-  privacidad: 'Usamos tus documentos sólo para tu contratación en GAINCO. Para verlos, corregirlos o borrarlos escribe a info@gainco.mx.',
+  // PENDIENTE DE APROBACIÓN DEL DUEÑO — DECISIÓN LEGAL (contrato §5: «una línea propia»; tramo 3,
+  // D6): cambio mínimo («solo» sin tilde, coma antes de «escribe»). Si la ley pide un aviso
+  // simplificado con más elementos (responsable, enlace al aviso integral), el texto crece.
+  privacidad: 'Usamos tus documentos solo para tu contratación en GAINCO. Para verlos, corregirlos o borrarlos, escribe a info@gainco.mx.',
   // El servidor contesta igual si el enlace caducó, se anuló o los documentos ya se completaron:
   // el texto sirve para los tres casos.
   vencidoTitulo: 'Esta página ya no está disponible',
