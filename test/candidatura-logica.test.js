@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, tokenDeEnlace, recuperaToken, soltarTodo, TEXTOS_MOTIVO,
+  tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, tokenDeEnlace, recuperaToken, soltarTodo, TEXTOS_MOTIVO, esRecargaDeDocs,
 } from '../src/empleos/candidatura-logica.js'
 
 const TOKEN = 'ab12'.repeat(16)
@@ -131,4 +131,13 @@ test('vistaDocs: marca sin token, vigente 30 min, se borra', () => {
   vistaDocs.marcar()
   vistaDocs.borrar()
   assert.equal(vistaDocs.hay(), false)
+})
+
+test('esRecargaDeDocs: recarga o atrás/adelante en «/» sí; navegar a una vacante u otra dirección no', () => {
+  assert.equal(esRecargaDeDocs('reload', '/'), true)
+  assert.equal(esRecargaDeDocs('back_forward', '/'), true)
+  assert.equal(esRecargaDeDocs('navigate', '/'), false)
+  assert.equal(esRecargaDeDocs('navigate', '/vacante/soldador-6f1c2a'), false)
+  assert.equal(esRecargaDeDocs('reload', '/vacante/soldador-6f1c2a'), false)
+  assert.equal(esRecargaDeDocs(undefined, '/'), false)
 })

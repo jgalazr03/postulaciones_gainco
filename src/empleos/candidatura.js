@@ -26,7 +26,7 @@ import { preparaArchivo, esPdf } from './archivos.js'
 import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa } from './papeleria.js'
 import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
-import { tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo } from './candidatura-logica.js'
+import { tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo, esRecargaDeDocs } from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
 
@@ -483,7 +483,12 @@ export function recuperaCandidatura() {
 // También cuando la página se recargó con «Tus documentos» abierta (marca `vistaDocs`, sin token).
 export function candidaturaPerdida() {
   const c = camara.leer()
-  return !!(c && c.v === 'candidatura') || vistaDocs.hay()
+  if (c && c.v === 'candidatura') return true
+  if (!vistaDocs.hay()) return false
+  const nav = typeof performance !== 'undefined' && performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null
+  if (esRecargaDeDocs(nav && nav.type, location.pathname)) return true
+  vistaDocs.borrar() // navegación normal en la misma pestaña: la marca ya no aplica
+  return false
 }
 
 export function muestraCandidaturaPerdida(seguir) {

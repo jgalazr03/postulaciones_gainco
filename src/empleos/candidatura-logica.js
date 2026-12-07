@@ -54,3 +54,10 @@ export function recuperaToken(camara, enlaceDocs) {
   else enlaceDocs.borrar()
   return t
 }
+
+// ¿La marca `vistaDocs` cuenta? Sólo si la página se RECARGÓ (también el gesto de tirar hacia
+// abajo en Android) o se llegó con atrás/adelante, y la dirección es la de entrada de «Tus
+// documentos» sin token (`/`). Cualquier otra navegación normal (otra vacante, otra dirección
+// escrita) no: se limpia la marca y se muestra lo que tocaba.
+export const esRecargaDeDocs = (tipoNavegacion, pathname) =>
+  (tipoNavegacion === 'reload' || tipoNavegacion === 'back_forward') && pathname === '/'
