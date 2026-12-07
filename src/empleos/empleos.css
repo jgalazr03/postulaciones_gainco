@@ -1194,6 +1194,7 @@ md-filled-button md-circular-progress {
 }
 
 .nota.exito {
+  scroll-margin-top: 80px; /* barra fija de 64 px + 16 de aire (P13) */
   display: flex;
   gap: 8px;
   align-items: flex-start;

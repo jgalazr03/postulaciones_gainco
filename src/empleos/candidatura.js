@@ -28,7 +28,7 @@ import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
 import {
   tokenValido, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo, esRecargaDeDocs,
-  RANGO, estadoConocido, estadoDoc, cuentaFaltan, textoFaltan, textoRechazo, TEXTO_REPETIR, anuncioSubida,
+  RANGO, estadoConocido, estadoDoc, cuentaFaltan, textoFaltan, todosEnviados, textoRechazo, TEXTO_REPETIR, anuncioSubida, decideCierre,
 } from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
@@ -146,15 +146,14 @@ const V = {
   lista: () => {
     const d = C.data
     const cuenta = cuentaFaltan(d.documentos)
-    const todosEnviados = cuenta.n === 0
-    const cierre = d.completo
-      ? `<p class="nota exito" role="status">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${T.completo}</span></p>`
-      : todosEnviados
-        ? `<p class="nota exito" role="status">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${T.cierre}</span></p>`
-        : ''
+    const terminado = cuenta.n === 0
+    // P13: sin `role="status"`; el cierre se anuncia una sola vez, al llegar a él (`llevarAlCierre`).
+    const cierre = terminado
+      ? `<p class="nota exito" tabindex="-1">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${d.completo ? T.completo : T.cierre}</span></p>`
+      : ''
     const plazo = fechaPlazo(d.caduca_el)
     // P14: mientras falte algo, cuánto falta y, en el renglón de abajo, el plazo y la instrucción.
-    const cuentaHtml = todosEnviados
+    const cuentaHtml = terminado
       ? ''
       : `<p class="cuenta">${esc(T.cuenta(cuenta))}</p>
       <p class="sub">${plazo ? `${esc(T.plazo(plazo))} ` : ''}${T.instruccion}</p>`
@@ -162,7 +161,7 @@ const V = {
       <h1 tabindex="-1">${esc(T.titulo(d.nombre))}</h1>
       ${cierre}
       ${cuentaHtml}
-      ${C.aviso ? `<p class="nota" role="status">${esc(C.aviso)}</p>` : ''}
+      ${C.aviso ? `<p class="nota">${esc(C.aviso)}</p>` : ''}
       <div class="docs" id="docs">${listaDocs()}</div>
       <p class="ayuda">${T.recarga}</p>
       <p class="ayuda">${T.privacidad.replace('info@gainco.mx', '<a href="mailto:info@gainco.mx">info@gainco.mx</a>')}</p>
@@ -207,18 +206,55 @@ function enfoca(el) {
 }
 
 // Repinta sólo la lista (subidas): no mueve el scroll y devuelve el foco al botón de la parte.
+// Si con este repintado la página pasó a «todo enviado» por una subida de esta visita, la vista va
+// al cierre (P13) y devuelve true.
 function repintaDocs() {
   const docs = document.getElementById('docs')
   if (!docs) return pinta(false)
   const activo = document.activeElement
   const enDocs = activo && activo !== document.body && docs.contains(activo) ? activo.dataset && activo.dataset.k : null
   const perdido = !activo || activo === document.body || docs.contains(activo)
+  // Foco fuera de la página (p. ej. la persona ya está en otra cosa): el cierre no se lo quita.
+  const fuera = !!activo && activo !== document.body && !app.contains(activo)
   // Si cambió el cierre o el aviso, se repinta la pantalla completa (sin mover el scroll).
   const y = window.scrollY
   pinta(false)
   window.scrollTo(0, y)
+  if (revisaCierre(!fuera)) return true
   const k = enDocs || (perdido ? C.focoDoc : null)
   if (k) enfoca(app.querySelector(`#docs [data-k="${k}"]`))
+  return false
+}
+
+// ======================= Cierre (P13) =======================
+
+// `cierreMostrado`: el cierre ya se llevó a la vista o la página arrancó terminada.
+// `huboSubida`: al menos una subida terminó bien en esta visita.
+let cierreMostrado = false
+let huboSubida = false
+
+function revisaCierre(tomarFoco) {
+  if (C.v !== 'lista' || !C.data) return false
+  const r = decideCierre({ todos: todosEnviados(C.data.documentos), mostrado: cierreMostrado, huboSubida, enVuelo })
+  cierreMostrado = r.mostrado
+  if (!r.mover) return false
+  return llevarAlCierre(tomarFoco)
+}
+
+// Desplaza hasta el cierre (bajo la barra fija, `scroll-margin-top`), sin animación si la persona
+// pidió menos movimiento, y le pasa el foco. Se anuncia UNA vez: al recibir el foco, el lector lee
+// la nota; sólo si el foco no se mueve se dice por `#anuncio`.
+function llevarAlCierre(tomarFoco) {
+  const nota = app.querySelector('.nota.exito')
+  if (!nota) return false
+  const reducir = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  nota.scrollIntoView({ block: 'start', behavior: reducir ? 'auto' : 'smooth' })
+  if (tomarFoco) {
+    const anuncio = document.getElementById('anuncio')
+    if (anuncio) anuncio.textContent = ''
+    nota.focus({ preventScroll: true })
+  } else avisa(nota.textContent.trim())
+  return true
 }
 
 // ======================= Servidor =======================
@@ -228,6 +264,8 @@ async function cargar(cambio = true) {
     C.data = await apiCandidatura.documentos(C.token)
     C.v = 'lista'
     C.err = null
+    // Si arranca ya terminada, el cierre cuenta como mostrado: nada se mueve.
+    cierreMostrado = todosEnviados(C.data.documentos)
   } catch (e) {
     if (e.status === 404) {
       C.v = 'vencido'
@@ -310,9 +348,8 @@ async function intenta(k) {
     })
     delete C.subidas[k]
     versionData += 1
+    huboSubida = true
     if (data && Array.isArray(data.documentos)) C.data = data
-    const doc = C.data.documentos.find((x) => x.clave === clave)
-    avisa(anuncioSubida(doc ? doc.etiqueta : 'Documento', cuentaFaltan(C.data.documentos)))
   } catch (e) {
     enVuelo -= 1
     if (e.status === 404) {
@@ -374,7 +411,10 @@ async function intenta(k) {
       /* se queda con lo último que respondió el servidor */
     }
   }
-  repintaDocs()
+  // La subida que deja todo enviado se anuncia con el cierre; las demás, con cuánto falta.
+  if (repintaDocs()) return
+  const doc = C.data.documentos.find((x) => x.clave === clave)
+  avisa(anuncioSubida(doc ? doc.etiqueta : 'Documento', cuentaFaltan(C.data.documentos)))
 }
 
 // ======================= Eventos =======================
