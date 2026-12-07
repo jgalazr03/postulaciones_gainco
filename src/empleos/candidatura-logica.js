@@ -112,5 +112,8 @@ export function decideCierre({ todos, mostrado, huboSubida, enVuelo }) {
   return { mover: !!huboSubida, mostrado: true }
 }
 
-// Lo que se anuncia tras una subida que no cierra: el documento y cuánto falta.
-export const anuncioSubida = (etiqueta, cuenta) => `${etiqueta}: en revisión. ${textoFaltan(cuenta)}.`
+// Lo que se anuncia tras una subida que no cierra: el documento y cuánto falta. Con nada por
+// hacer («Subir otra» de algo ya enviado, o una subida que termina después del cierre) no hay
+// contador que decir: sólo el documento.
+export const anuncioSubida = (etiqueta, cuenta) =>
+  cuenta && cuenta.n > 0 ? `${etiqueta}: en revisión. ${textoFaltan(cuenta)}.` : `${etiqueta}: en revisión.`

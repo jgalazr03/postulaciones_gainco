@@ -197,6 +197,12 @@ test('anuncioSubida: una sola frase con el documento y cuánto falta', () => {
   assert.equal(anuncioSubida('INE', { n: 1, m: 5 }), 'INE: en revisión. Te falta 1 de 5.')
 })
 
+test('anuncioSubida: con cero por hacer no se dice «Te faltan 0 de M»', () => {
+  assert.equal(anuncioSubida('CURP', { n: 0, m: 5 }), 'CURP: en revisión.')
+  assert.equal(anuncioSubida('CURP', undefined), 'CURP: en revisión.')
+  assert.doesNotMatch(anuncioSubida('CURP', { n: 0, m: 5 }), /0 de/)
+})
+
 test('decideCierre: la última subida de esta visita lleva al cierre una sola vez', () => {
   // Arranque ya terminado: no se mueve, queda marcado.
   assert.deepEqual(decideCierre({ todos: true, mostrado: false, huboSubida: false, enVuelo: 0 }), { mover: false, mostrado: true })
