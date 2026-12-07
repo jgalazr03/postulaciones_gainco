@@ -321,3 +321,17 @@ test('esPerdida: la marca de la cámara gana sin importar la navegación; la mar
   vistaDocs.marcar()
   assert.equal(conReloj(() => esPerdida(camara, vistaDocs, 'reload', '/'), 31 * 60 * 1000), false)
 })
+
+import { ordenaDocs } from '../src/empleos/candidatura-logica.js'
+
+test('ordenaDocs: al cargar, repetir → falta → en revisión → recibido; luego el orden de la carga no cambia', () => {
+  const carga = [doc('acta', ['recibido']), doc('curp', ['en_revision']), doc('comp', ['falta']), doc('ine', ['repetir', 'en_revision'])]
+  const orden = ordenaDocs(carga).map((d) => d.clave)
+  assert.deepEqual(orden, ['ine', 'comp', 'curp', 'acta'])
+  // Tras subir la INE y el comprobante: siguen en su lugar.
+  const despues = [doc('acta', ['recibido']), doc('curp', ['en_revision']), doc('comp', ['en_revision']), doc('ine', ['en_revision', 'en_revision'])]
+  assert.deepEqual(ordenaDocs(despues, orden).map((d) => d.clave), ['ine', 'comp', 'curp', 'acta'])
+  // Un documento que no estaba al cargar va al final, por su estado.
+  assert.deepEqual(ordenaDocs([...despues, doc('nss', ['falta'])], orden).map((d) => d.clave), ['ine', 'comp', 'curp', 'acta', 'nss'])
+  assert.deepEqual(ordenaDocs(undefined), [])
+})

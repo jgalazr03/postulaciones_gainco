@@ -165,3 +165,16 @@ export function esPerdida(camara, vistaDocs, tipoNavegacion, pathname) {
   vistaDocs.borrar()
   return false
 }
+
+// Orden de la lista. Al cargar: primero lo que hay que repetir, luego lo que falta, en revisión y
+// recibido (y, a igual estado, el orden del servidor). Durante la visita el orden NO cambia aunque
+// una fila pase a «En revisión» (que no salte mientras la persona sube): con `orden` (las claves
+// del orden de la carga) se respeta ese orden y lo que no estuviera va al final por estado.
+export function ordenaDocs(documentos, orden = null, estado = estadoDoc) {
+  const pos = new Map((orden || []).map((k, i) => [k, i]))
+  const fuera = pos.size
+  return (documentos || [])
+    .map((d, i) => ({ d, i, p: pos.has(d.clave) ? pos.get(d.clave) : fuera, r: RANGO[estado(d)] }))
+    .sort((a, b) => a.p - b.p || a.r - b.r || a.i - b.i)
+    .map((x) => x.d)
+}

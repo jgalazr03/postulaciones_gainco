@@ -28,7 +28,7 @@ import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
 import {
   tokenValido, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo,
-  RANGO, estadoConocido, estadoDoc, cuentaFaltan, textoFaltan, textoRechazo, TEXTO_REPETIR, anuncioSubida, creaCierre, llevaAlCierre, esPerdida,
+  estadoConocido, ordenaDocs, cuentaFaltan, textoFaltan, textoRechazo, TEXTO_REPETIR, anuncioSubida, creaCierre, llevaAlCierre, esPerdida,
 } from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
@@ -81,6 +81,7 @@ const C = {
   subidas: {},
   aviso: null, // línea informativa arriba de la lista (p. ej. 409)
   focoDoc: null,
+  orden: null, // claves en el orden de la carga (la lista no se reordena mientras la persona sube)
 }
 
 let app
@@ -133,13 +134,12 @@ function fechaPlazo(iso) {
   return anio === hoy ? larga.replace(/ de \d{4}$/, '') : larga
 }
 
+// El orden se fija al cargar (`C.orden`) y no cambia durante la visita (ver `ordenaDocs`).
 function ordenados() {
-  return C.data.documentos
-    .map((d, i) => ({ d, i, r: RANGO[estadoDoc(d)] }))
-    .sort((a, b) => a.r - b.r || a.i - b.i)
+  return ordenaDocs(C.data.documentos, C.orden)
     // `ayudaServidor`: la ayuda que manda el servidor (sólo texto no vacío) gana a la del sitio.
     // Se escribe siempre la llave: una `ayudaServidor` que llegara del servidor no se cuela.
-    .map((x) => ({ ...x.d, ayudaServidor: ayudaServidor(x.d.ayuda) }))
+    .map((d) => ({ ...d, ayudaServidor: ayudaServidor(d.ayuda) }))
 }
 
 const listaDocs = () => ordenados().map((d) => tarjetaDoc(d, { subidas: C.subidas, estadoParte, accion: 'c' })).join('')
@@ -263,6 +263,7 @@ async function cargar(cambio = true) {
     C.err = null
     // Si arranca ya terminada, el cierre cuenta como mostrado: nada se mueve.
     cierre.arranca(C.data.documentos)
+    C.orden = ordenaDocs(C.data.documentos).map((d) => d.clave)
   } catch (e) {
     if (e.status === 404) {
       C.v = 'vencido'
