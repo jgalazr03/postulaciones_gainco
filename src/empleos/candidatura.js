@@ -315,12 +315,14 @@ async function intenta(k) {
       return
     }
     if (e.status === 409) {
-      // RH ya confirmó esa casilla: se vuelve a pedir la lista.
+      // RH ya confirmó esa casilla: se refresca la lista en silencio. Si el refresco falla, la lista
+      // que ya estaba en pantalla se queda y la nota se ve (nunca la pantalla de error).
       delete C.subidas[k]
       C.aviso = T.yaRecibido
       avisa(T.yaRecibido)
       if (enVuelo === 0) debeRecargar = false
-      await cargar(false)
+      if (await recargaSilenciosa()) return
+      repintaDocs()
       return
     }
     const m = mensajeError(e)
