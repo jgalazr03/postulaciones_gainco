@@ -222,3 +222,102 @@ test('decideCierre: si un re-GET trae un «repetir», la siguiente vez que todo 
   assert.equal(s.mostrado, false)
   assert.deepEqual(decideCierre({ todos: true, mostrado: s.mostrado, huboSubida: true, enVuelo: 0 }), { mover: true, mostrado: true })
 })
+
+// ======================= Cableado del cierre y de la recarga (revisión del tramo 3) =======================
+// `candidatura.js` usa `creaCierre`, `llevaAlCierre` y `esPerdida` tal cual; aquí se fijan sin DOM.
+import { creaCierre, llevaAlCierre, esPerdida } from '../src/empleos/candidatura-logica.js'
+
+const pendientes = () => [doc('acta', ['recibido']), doc('curp', ['falta'])]
+const terminados = () => [doc('acta', ['recibido']), doc('curp', ['en_revision'])]
+// Nota y región de mentira que registran lo que les pasa.
+const notaFalsa = () => {
+  const n = { textContent: ' Listo. Recursos Humanos va a revisar tus documentos. ', llamadas: [] }
+  n.scrollIntoView = (o) => n.llamadas.push(['scroll', o])
+  n.focus = (o) => n.llamadas.push(['focus', o])
+  return n
+}
+
+test('cierre: la subida que termina la lista lleva la vista al cierre una sola vez', () => {
+  const c = creaCierre()
+  c.arranca(pendientes())
+  assert.equal(c.revisa({ documentos: pendientes(), enVuelo: 1 }), false) // repintado al empezar a subir
+  c.subidaHecha()
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), true)
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), false) // repintados posteriores
+  c.subidaHecha() // «Volver a subir» de algo en revisión
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), false)
+})
+
+test('cierre: una subida que falla no lleva al cierre', () => {
+  const c = creaCierre()
+  c.arranca(pendientes())
+  // Error de subida: no hay subidaHecha y la lista sigue con pendientes.
+  assert.equal(c.revisa({ documentos: pendientes(), enVuelo: 0 }), false)
+  // Aunque un re-GET trajera la lista terminada (otra pestaña), sin subida de esta visita no se mueve.
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), false)
+})
+
+test('cierre: un 409 que completa la lista sí lleva al cierre', () => {
+  const c = creaCierre()
+  c.arranca(pendientes())
+  c.subidaHecha() // el 409 cuenta como subida de esta visita
+  assert.equal(c.revisa({ documentos: [doc('acta', ['recibido']), doc('curp', ['recibido'])], enVuelo: 0 }), true)
+})
+
+test('cierre: la página que arranca terminada no se mueve, ni tras «Volver a subir»', () => {
+  const c = creaCierre()
+  c.arranca(terminados())
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), false)
+  c.subidaHecha()
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), false)
+})
+
+test('cierre: con subidas simultáneas sólo actúa el repintado final', () => {
+  const c = creaCierre()
+  c.arranca(pendientes())
+  c.subidaHecha()
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 1 }), false)
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), true)
+})
+
+test('llevaAlCierre: desplaza, enfoca y vacía #anuncio (un solo anuncio, por el foco)', () => {
+  const nota = notaFalsa()
+  const anuncio = { textContent: 'Comprobante de domicilio: en revisión. Te falta 1 de 5.' }
+  const dichos = []
+  assert.equal(llevaAlCierre({ nota, anuncio, tomarFoco: true, reducir: false, avisa: (t) => dichos.push(t) }), true)
+  assert.deepEqual(nota.llamadas, [['scroll', { block: 'start', behavior: 'smooth' }], ['focus', { preventScroll: true }]])
+  assert.equal(anuncio.textContent, '')
+  assert.deepEqual(dichos, [])
+})
+
+test('llevaAlCierre: con menos movimiento el desplazamiento es inmediato; sin foco se anuncia por #anuncio', () => {
+  const nota = notaFalsa()
+  const dichos = []
+  llevaAlCierre({ nota, anuncio: { textContent: '' }, tomarFoco: false, reducir: true, avisa: (t) => dichos.push(t) })
+  assert.deepEqual(nota.llamadas, [['scroll', { block: 'start', behavior: 'auto' }]])
+  assert.deepEqual(dichos, ['Listo. Recursos Humanos va a revisar tus documentos.'])
+  assert.equal(llevaAlCierre({ nota: null, tomarFoco: true, avisa: () => dichos.push('x') }), false)
+})
+
+test('esPerdida: la marca de recarga sólo cuenta al recargar (o atrás/adelante) en «/» y se borra si no', () => {
+  limpia()
+  assert.equal(esPerdida(camara, vistaDocs, 'reload', '/'), false) // sin marca
+  vistaDocs.marcar()
+  assert.equal(esPerdida(camara, vistaDocs, 'reload', '/'), true)
+  assert.equal(esPerdida(camara, vistaDocs, 'back_forward', '/'), true)
+  assert.equal(vistaDocs.hay(), true) // la borra la pantalla «perdida», no esta función
+  assert.equal(esPerdida(camara, vistaDocs, 'navigate', '/vacante/soldador-6f1c2a'), false)
+  assert.equal(vistaDocs.hay(), false) // otra navegación: la marca ya no aplica
+  vistaDocs.marcar()
+  assert.equal(esPerdida(camara, vistaDocs, 'reload', '/vacante/soldador-6f1c2a'), false)
+  assert.equal(vistaDocs.hay(), false)
+})
+
+test('esPerdida: la marca de la cámara gana sin importar la navegación; la marca de recarga vence', () => {
+  limpia()
+  guardaMarca(camara, enlaceDocs, { clave: 'curp', parte: 1, token: TOKEN })
+  assert.equal(esPerdida(camara, vistaDocs, 'navigate', '/vacante/x'), true)
+  limpia()
+  vistaDocs.marcar()
+  assert.equal(conReloj(() => esPerdida(camara, vistaDocs, 'reload', '/'), 31 * 60 * 1000), false)
+})

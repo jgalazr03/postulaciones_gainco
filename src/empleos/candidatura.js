@@ -27,8 +27,8 @@ import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avi
 import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
 import {
-  tokenValido, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo, esRecargaDeDocs,
-  RANGO, estadoConocido, estadoDoc, cuentaFaltan, textoFaltan, todosEnviados, textoRechazo, TEXTO_REPETIR, anuncioSubida, decideCierre,
+  tokenValido, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo,
+  RANGO, estadoConocido, estadoDoc, cuentaFaltan, textoFaltan, textoRechazo, TEXTO_REPETIR, anuncioSubida, creaCierre, llevaAlCierre, esPerdida,
 } from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
@@ -238,33 +238,20 @@ function repintaDocs() {
 
 // ======================= Cierre (P13) =======================
 
-// `cierreMostrado`: el cierre ya se llevó a la vista o la página arrancó terminada.
-// `huboSubida`: al menos una subida terminó bien en esta visita.
-let cierreMostrado = false
-let huboSubida = false
+// Estado del cierre de esta visita y movimiento hasta él: `creaCierre` / `llevaAlCierre`
+// (candidatura-logica.js, con pruebas). La nota queda bajo la barra fija por `scroll-margin-top`.
+const cierre = creaCierre()
 
 function revisaCierre(tomarFoco) {
   if (C.v !== 'lista' || !C.data) return false
-  const r = decideCierre({ todos: todosEnviados(C.data.documentos), mostrado: cierreMostrado, huboSubida, enVuelo })
-  cierreMostrado = r.mostrado
-  if (!r.mover) return false
-  return llevarAlCierre(tomarFoco)
-}
-
-// Desplaza hasta el cierre (bajo la barra fija, `scroll-margin-top`), sin animación si la persona
-// pidió menos movimiento, y le pasa el foco. Se anuncia UNA vez: al recibir el foco, el lector lee
-// la nota; sólo si el foco no se mueve se dice por `#anuncio`.
-function llevarAlCierre(tomarFoco) {
-  const nota = app.querySelector('.nota.exito')
-  if (!nota) return false
-  const reducir = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-  nota.scrollIntoView({ block: 'start', behavior: reducir ? 'auto' : 'smooth' })
-  if (tomarFoco) {
-    const anuncio = document.getElementById('anuncio')
-    if (anuncio) anuncio.textContent = ''
-    nota.focus({ preventScroll: true })
-  } else avisa(nota.textContent.trim())
-  return true
+  if (!cierre.revisa({ documentos: C.data.documentos, enVuelo })) return false
+  return llevaAlCierre({
+    nota: app.querySelector('.nota.exito'),
+    anuncio: document.getElementById('anuncio'),
+    tomarFoco,
+    reducir: !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches),
+    avisa,
+  })
 }
 
 // ======================= Servidor =======================
@@ -275,7 +262,7 @@ async function cargar(cambio = true) {
     C.v = 'lista'
     C.err = null
     // Si arranca ya terminada, el cierre cuenta como mostrado: nada se mueve.
-    cierreMostrado = todosEnviados(C.data.documentos)
+    cierre.arranca(C.data.documentos)
   } catch (e) {
     if (e.status === 404) {
       C.v = 'vencido'
@@ -358,7 +345,7 @@ async function intenta(k) {
     })
     delete C.subidas[k]
     versionData += 1
-    huboSubida = true
+    cierre.subidaHecha()
     if (data && Array.isArray(data.documentos)) C.data = data
   } catch (e) {
     enVuelo -= 1
@@ -378,7 +365,7 @@ async function intenta(k) {
       C.aviso = T.yaRecibido
       // Para el cierre cuenta como una subida de esta visita: si el 409 deja todo enviado, la vista
       // va al cierre igual que tras una subida normal.
-      huboSubida = true
+      cierre.subidaHecha()
       if (enVuelo === 0) debeRecargar = false
       // El servidor acaba de decir que ya la tiene: la fila queda «Recibido» aunque el refresco falle.
       const dc = C.data && C.data.documentos && C.data.documentos.find((x) => x.clave === clave)
@@ -547,13 +534,8 @@ export function recuperaCandidatura() {
 // Android recargó la página al abrir la cámara y la marca no trae token válido (respaldo).
 // También cuando la página se recargó con «Tus documentos» abierta (marca `vistaDocs`, sin token).
 export function candidaturaPerdida() {
-  const c = camara.leer()
-  if (c && c.v === 'candidatura') return true
-  if (!vistaDocs.hay()) return false
   const nav = typeof performance !== 'undefined' && performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null
-  if (esRecargaDeDocs(nav && nav.type, location.pathname)) return true
-  vistaDocs.borrar() // navegación normal en la misma pestaña: la marca ya no aplica
-  return false
+  return esPerdida(camara, vistaDocs, nav && nav.type, location.pathname)
 }
 
 export function muestraCandidaturaPerdida(seguir) {

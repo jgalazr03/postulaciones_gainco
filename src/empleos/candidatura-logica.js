@@ -117,3 +117,51 @@ export function decideCierre({ todos, mostrado, huboSubida, enVuelo }) {
 // contador que decir: sólo el documento.
 export const anuncioSubida = (etiqueta, cuenta) =>
   cuenta && cuenta.n > 0 ? `${etiqueta}: en revisión. ${textoFaltan(cuenta)}.` : `${etiqueta}: en revisión.`
+
+// Estado del cierre de una visita (lo usa `candidatura.js`; aquí para poder probar el cableado).
+//   arranca(documentos): al cargar la lista; si ya estaba terminada, cuenta como mostrado.
+//   subidaHecha(): una subida terminó bien, o un 409 dijo que RH ya la tenía.
+//   revisa({ documentos, enVuelo }): tras cada repintado; true = llevar la vista al cierre ahora.
+export function creaCierre() {
+  let mostrado = false
+  let huboSubida = false
+  return {
+    arranca(documentos) {
+      mostrado = todosEnviados(documentos)
+      huboSubida = false
+    },
+    subidaHecha() {
+      huboSubida = true
+    },
+    revisa({ documentos, enVuelo = 0 }) {
+      const r = decideCierre({ todos: todosEnviados(documentos), mostrado, huboSubida, enVuelo })
+      mostrado = r.mostrado
+      return r.mover
+    },
+  }
+}
+
+// Lleva la vista al cierre: desplaza (sin animación si se pidió menos movimiento) y pasa el foco a
+// la nota. Se anuncia UNA vez: con foco, el lector lee la nota y `#anuncio` se vacía (vaciarla no
+// anuncia); si el foco no se mueve, se dice por `avisa`. Devuelve false si no hay nota.
+export function llevaAlCierre({ nota, anuncio, tomarFoco, reducir, avisa }) {
+  if (!nota) return false
+  nota.scrollIntoView({ block: 'start', behavior: reducir ? 'auto' : 'smooth' })
+  if (tomarFoco) {
+    if (anuncio) anuncio.textContent = ''
+    nota.focus({ preventScroll: true })
+  } else avisa(String(nota.textContent || '').trim())
+  return true
+}
+
+// ¿Toca la pantalla «perdida» al arrancar sin `#d=`? Sí con la marca `camara` de la candidatura
+// (Android recargó al abrir la cámara), o con la marca `vistaDocs` si la página se recargó o se
+// llegó con atrás/adelante a `/`. Con `vistaDocs` y otra navegación, la marca se borra (ya no aplica).
+export function esPerdida(camara, vistaDocs, tipoNavegacion, pathname) {
+  const c = camara.leer()
+  if (c && c.v === 'candidatura') return true
+  if (!vistaDocs.hay()) return false
+  if (esRecargaDeDocs(tipoNavegacion, pathname)) return true
+  vistaDocs.borrar()
+  return false
+}
