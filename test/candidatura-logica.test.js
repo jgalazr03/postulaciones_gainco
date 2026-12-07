@@ -174,9 +174,9 @@ test('cuentaFaltan: el estado del documento que manda el servidor gana; uno desc
 })
 
 test('textoFaltan: singular con uno, plural con varios', () => {
-  assert.equal(textoFaltan({ n: 1, m: 5 }), 'Te falta 1 de 5')
-  assert.equal(textoFaltan({ n: 3, m: 5 }), 'Te faltan 3 de 5')
-  assert.equal(textoFaltan({ n: 2, m: 6 }), 'Te faltan 2 de 6')
+  assert.equal(textoFaltan({ n: 1, m: 5 }), 'Te falta 1 de 5 documentos')
+  assert.equal(textoFaltan({ n: 3, m: 5 }), 'Te faltan 3 de 5 documentos')
+  assert.equal(textoFaltan({ n: 2, m: 6 }), 'Te faltan 2 de 6 documentos')
 })
 
 test('todosEnviados: sólo sin nada en «falta» ni «repetir»', () => {
@@ -193,8 +193,8 @@ test('textoRechazo: cada motivo con su texto; sin motivo o desconocido, el respa
 })
 
 test('anuncioSubida: una sola frase con el documento y cuánto falta', () => {
-  assert.equal(anuncioSubida('CURP', { n: 2, m: 5 }), 'CURP: en revisión. Te faltan 2 de 5.')
-  assert.equal(anuncioSubida('INE', { n: 1, m: 5 }), 'INE: en revisión. Te falta 1 de 5.')
+  assert.equal(anuncioSubida('CURP', { n: 2, m: 5 }), 'CURP: en revisión. Te faltan 2 de 5 documentos.')
+  assert.equal(anuncioSubida('INE', { n: 1, m: 5 }), 'INE: en revisión. Te falta 1 de 5 documentos.')
 })
 
 test('anuncioSubida: con cero por hacer no se dice «Te faltan 0 de M»', () => {
