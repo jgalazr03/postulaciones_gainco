@@ -329,6 +329,13 @@ async function intenta(k) {
       C.aviso = T.yaRecibido
       avisa(T.yaRecibido)
       if (enVuelo === 0) debeRecargar = false
+      // El servidor acaba de decir que ya la tiene: la fila queda «Recibido» aunque el refresco falle.
+      const dc = C.data && C.data.documentos && C.data.documentos.find((x) => x.clave === clave)
+      const pt = dc && dc.partes && dc.partes.find((x) => x.parte === Number(parte))
+      if (pt) {
+        pt.estado = 'recibido'
+        if (dc.estado && (Number(dc.partes_requeridas) || 1) <= 1) dc.estado = 'recibido'
+      }
       if (await recargaSilenciosa()) return
       repintaDocs()
       return
