@@ -95,7 +95,9 @@ export function filaParte(doc, parte, { grande = false, subidas = {}, estadoPart
     extra = `<md-linear-progress data-progreso="${esc(k)}" aria-label="Subiendo ${esc(quien)}" ${s.estado === 'preparando' ? 'indeterminate' : `value="${s.pct || 0}"`}></md-linear-progress>`
   } else if (s && s.estado === 'error') {
     estado = `<span class="estado mal">${UI.alerta}</span>`
-    detalle = `<small class="mal" role="alert">${esc(s.msg)}</small>`
+    // En la candidatura el error se anuncia una sola vez, por `avisa` (#anuncio): un `role="alert"`
+    // aquí lo repetiría y, como la lista se repinta entera, volvería a sonar con cada repintado.
+    detalle = `<small class="mal"${estadoParte ? '' : ' role="alert"'}>${esc(s.msg)}</small>`
     boton = s.prep
       ? `<md-filled-tonal-button class="chico" data-${accion}="reintentar" ${datos} aria-label="Reintentar ${esc(quien)}">Reintentar</md-filled-tonal-button>`
       : s.sinBoton
