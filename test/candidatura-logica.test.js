@@ -141,3 +141,78 @@ test('esRecargaDeDocs: recarga o atrás/adelante en «/» sí; navegar a una vac
   assert.equal(esRecargaDeDocs('reload', '/vacante/soldador-6f1c2a'), false)
   assert.equal(esRecargaDeDocs(undefined, '/'), false)
 })
+
+// ======================= Tramo 3 del pulido =======================
+// Cuántos faltan (P14), rechazo con qué hacer (P15) y cuándo la vista va al cierre (P13).
+import {
+  estadoDoc, cuentaFaltan, textoFaltan, todosEnviados, textoRechazo, TEXTO_REPETIR, decideCierre, anuncioSubida,
+} from '../src/empleos/candidatura-logica.js'
+
+const doc = (clave, estados, extra = {}) => ({ clave, etiqueta: clave, partes_requeridas: estados.length, partes: estados.map((estado, i) => ({ parte: i + 1, estado })), ...extra })
+
+test('cuentaFaltan: cero, uno y varios', () => {
+  assert.deepEqual(cuentaFaltan([doc('a', ['recibido']), doc('b', ['en_revision'])]), { n: 0, m: 2 })
+  assert.deepEqual(cuentaFaltan([doc('a', ['falta']), doc('b', ['en_revision'])]), { n: 1, m: 2 })
+  assert.deepEqual(cuentaFaltan([doc('a', ['falta']), doc('b', ['repetir']), doc('c', ['recibido'])]), { n: 2, m: 3 })
+  assert.deepEqual(cuentaFaltan([]), { n: 0, m: 0 })
+  assert.deepEqual(cuentaFaltan(undefined), { n: 0, m: 0 })
+})
+
+test('cuentaFaltan: la INE cuenta como uno; con un lado subido y el otro no, sigue faltando', () => {
+  assert.deepEqual(cuentaFaltan([doc('ine', ['en_revision', 'falta'])]), { n: 1, m: 1 })
+  assert.deepEqual(cuentaFaltan([doc('ine', ['en_revision', 'en_revision'])]), { n: 0, m: 1 })
+  // PDF en la parte 1: el servidor baja `partes_requeridas` a 1 y la parte 2 ya no cuenta.
+  assert.deepEqual(cuentaFaltan([{ ...doc('ine', ['en_revision', 'falta']), partes_requeridas: 1 }]), { n: 0, m: 1 })
+})
+
+test('cuentaFaltan: el estado del documento que manda el servidor gana; uno desconocido es «en revisión»', () => {
+  assert.deepEqual(cuentaFaltan([doc('a', ['falta'], { estado: 'en_revision' })]), { n: 0, m: 1 })
+  assert.deepEqual(cuentaFaltan([doc('a', ['en_revision'], { estado: 'repetir' })]), { n: 1, m: 1 })
+  assert.equal(estadoDoc(doc('a', ['inventado'])), 'en_revision')
+  assert.equal(estadoDoc(doc('a', ['falta'], { estado: 'otro_estado' })), 'en_revision')
+  assert.deepEqual(cuentaFaltan([doc('a', ['inventado'])]), { n: 0, m: 1 })
+})
+
+test('textoFaltan: singular con uno, plural con varios', () => {
+  assert.equal(textoFaltan({ n: 1, m: 5 }), 'Te falta 1 de 5')
+  assert.equal(textoFaltan({ n: 3, m: 5 }), 'Te faltan 3 de 5')
+  assert.equal(textoFaltan({ n: 2, m: 6 }), 'Te faltan 2 de 6')
+})
+
+test('todosEnviados: sólo sin nada en «falta» ni «repetir»', () => {
+  assert.equal(todosEnviados([doc('a', ['recibido']), doc('b', ['en_revision'])]), true)
+  assert.equal(todosEnviados([doc('a', ['recibido']), doc('b', ['repetir'])]), false)
+})
+
+test('textoRechazo: cada motivo con su texto; sin motivo o desconocido, el respaldo que dice qué hacer', () => {
+  assert.equal(textoRechazo('no_se_lee'), TEXTOS_MOTIVO.no_se_lee)
+  assert.equal(textoRechazo('otra_cosa'), TEXTOS_MOTIVO.otra_cosa)
+  for (const m of [undefined, null, '', 'inventado_por_el_servidor', 'toString', '__proto__', 7]) assert.equal(textoRechazo(m), TEXTO_REPETIR)
+  assert.equal(TEXTO_REPETIR, 'Súbela otra vez: que se vea completa y se lea bien.')
+  assert.doesNotMatch(TEXTO_REPETIR, /Vuelve a tomarla/)
+})
+
+test('anuncioSubida: una sola frase con el documento y cuánto falta', () => {
+  assert.equal(anuncioSubida('CURP', { n: 2, m: 5 }), 'CURP: en revisión. Te faltan 2 de 5.')
+  assert.equal(anuncioSubida('INE', { n: 1, m: 5 }), 'INE: en revisión. Te falta 1 de 5.')
+})
+
+test('decideCierre: la última subida de esta visita lleva al cierre una sola vez', () => {
+  // Arranque ya terminado: no se mueve, queda marcado.
+  assert.deepEqual(decideCierre({ todos: true, mostrado: false, huboSubida: false, enVuelo: 0 }), { mover: false, mostrado: true })
+  // Falta algo: nada que hacer y se desmarca.
+  assert.deepEqual(decideCierre({ todos: false, mostrado: true, huboSubida: true, enVuelo: 0 }), { mover: false, mostrado: false })
+  // La última subida terminó: se mueve.
+  assert.deepEqual(decideCierre({ todos: true, mostrado: false, huboSubida: true, enVuelo: 0 }), { mover: true, mostrado: true })
+  // Repintados posteriores (409, re-GET, «Subir otra» de algo en revisión): ya no se mueve.
+  assert.deepEqual(decideCierre({ todos: true, mostrado: true, huboSubida: true, enVuelo: 0 }), { mover: false, mostrado: true })
+  // Con otras subidas en vuelo sólo actúa el repintado final.
+  assert.deepEqual(decideCierre({ todos: true, mostrado: false, huboSubida: true, enVuelo: 1 }), { mover: false, mostrado: false })
+})
+
+test('decideCierre: si un re-GET trae un «repetir», la siguiente vez que todo quede enviado se vuelve a llevar', () => {
+  let s = decideCierre({ todos: true, mostrado: false, huboSubida: true, enVuelo: 0 })
+  s = decideCierre({ todos: false, mostrado: s.mostrado, huboSubida: true, enVuelo: 0 })
+  assert.equal(s.mostrado, false)
+  assert.deepEqual(decideCierre({ todos: true, mostrado: s.mostrado, huboSubida: true, enVuelo: 0 }), { mover: true, mostrado: true })
+})

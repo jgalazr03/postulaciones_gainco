@@ -4,7 +4,7 @@
 export const TOKEN_RE = /^[a-f0-9]{64}$/i
 
 // Textos por `motivo` de una parte en «repetir» (lista cerrada, aprobados por el dueño el 1 dic).
-// Un motivo ausente, `null` o desconocido no tiene texto: queda «Vuelve a tomarla».
+// Un motivo ausente, `null` o desconocido no tiene texto: queda el respaldo `TEXTO_REPETIR`.
 export const TEXTOS_MOTIVO = {
   no_se_lee: 'No se alcanza a leer. Tómala otra vez con buena luz.',
   otra_cosa: 'Esa foto es de otro documento. Sube el que corresponde.',
@@ -61,3 +61,56 @@ export function recuperaToken(camara, enlaceDocs) {
 // escrita) no: se limpia la marca y se muestra lo que tocaba.
 export const esRecargaDeDocs = (tipoNavegacion, pathname) =>
   (tipoNavegacion === 'reload' || tipoNavegacion === 'back_forward') && pathname === '/'
+
+// ======================= Estado de cada documento =======================
+
+// Orden de urgencia: primero lo que hay que repetir, luego lo que falta.
+export const RANGO = { repetir: 0, falta: 1, en_revision: 2, recibido: 3 }
+// Un estado que el sitio no conozca se pinta como «en revisión» (contrato §4).
+export const estadoConocido = (e) => (Object.prototype.hasOwnProperty.call(RANGO, e) ? e : 'en_revision')
+
+// Estado de un documento: el suyo si el servidor lo manda; si no, el peor de las partes que cuentan.
+export function estadoDoc(doc) {
+  if (doc.estado) return estadoConocido(doc.estado)
+  const partes = (doc.partes || []).slice(0, Math.max(1, Number(doc.partes_requeridas) || 1))
+  return partes.map((p) => estadoConocido(p.estado)).sort((a, b) => RANGO[a] - RANGO[b])[0] || 'falta'
+}
+
+// ======================= Cuántos faltan (P14) =======================
+
+// M = documentos de la lista (la INE cuenta como uno aunque tenga dos lados); N = los que están en
+// «falta» o «repetir». Lo que está en revisión ya no falta.
+export function cuentaFaltan(documentos, estado = estadoDoc) {
+  const lista = Array.isArray(documentos) ? documentos : []
+  const n = lista.filter((d) => ['falta', 'repetir'].includes(estado(d))).length
+  return { n, m: lista.length }
+}
+
+// TEXTO POR APROBAR (provisional, tramo 3 del pulido).
+export const textoFaltan = ({ n, m }) => (n === 1 ? `Te falta 1 de ${m}` : `Te faltan ${n} de ${m}`)
+
+// Todo enviado: nada en «falta» ni en «repetir» (lo que hay está en revisión o recibido).
+export const todosEnviados = (documentos, estado = estadoDoc) => cuentaFaltan(documentos, estado).n === 0
+
+// ======================= Rechazo con qué hacer (P15) =======================
+
+// TEXTO POR APROBAR (provisional, tramo 3): rechazo sin motivo o con uno que el sitio no conoce.
+export const TEXTO_REPETIR = 'Súbela otra vez: que se vea completa y se lea bien.'
+
+// Texto de una parte en «repetir»: el de su motivo o, si no hay uno conocido, el de respaldo.
+export const textoRechazo = (motivo) => textoMotivo('repetir', motivo) || TEXTO_REPETIR
+
+// ======================= Al terminar la última (P13) =======================
+
+// Decide, tras cada repintado de la lista, si la vista va al cierre. `mostrado` = el cierre ya se
+// llevó a la vista (o la página arrancó terminada). Sólo se mueve si la página pasó a «todo
+// enviado» por una subida de esta visita y no queda ninguna en vuelo. Devuelve el nuevo `mostrado`.
+export function decideCierre({ todos, mostrado, huboSubida, enVuelo }) {
+  if (!todos) return { mover: false, mostrado: false }
+  if (mostrado) return { mover: false, mostrado: true }
+  if (enVuelo > 0) return { mover: false, mostrado: false }
+  return { mover: !!huboSubida, mostrado: true }
+}
+
+// Lo que se anuncia tras una subida que no cierra: el documento y cuánto falta.
+export const anuncioSubida = (etiqueta, cuenta) => `${etiqueta}: en revisión. ${textoFaltan(cuenta)}.`
