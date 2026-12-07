@@ -473,7 +473,12 @@ function escucha() {
   })
   archivoInput.addEventListener('cancel', () => soltarMarca(false))
   window.addEventListener('focus', () => soltarMarca(true))
-  window.addEventListener('pageshow', () => soltarMarca(true))
+  window.addEventListener('pageshow', (e) => {
+    soltarMarca(true)
+    // Atrás desde otro sitio con la lista en la caché de atrás/adelante: el token seguía en memoria y
+    // otra persona con el mismo teléfono vería los documentos. Se trata como una recarga.
+    if (e && e.persisted && window.__empleosCandidatura && C.token) olvidaYPideVolver()
+  })
   // Recarga o navegación voluntaria con la página a la vista: el token no se queda. Si Android
   // descarta la pestaña con la cámara abierta, la página ya está oculta y la clave se conserva.
   window.addEventListener('pagehide', () => {
@@ -537,6 +542,19 @@ export function recuperaCandidatura() {
 export function candidaturaPerdida() {
   const nav = typeof performance !== 'undefined' && performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null
   return esPerdida(camara, vistaDocs, nav && nav.type, location.pathname)
+}
+
+// La sesión ya no vale en esta página: se olvida el token y se pide entrar desde WhatsApp.
+function olvidaYPideVolver() {
+  C.token = null
+  C.data = null
+  C.subidas = {}
+  C.porRecarga = true
+  soltarTodo(camara, enlaceDocs)
+  vistaDocs.borrar()
+  alSeguir = () => location.assign('/')
+  C.v = 'perdida'
+  pinta(true)
 }
 
 export function muestraCandidaturaPerdida(seguir) {
