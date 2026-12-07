@@ -26,18 +26,22 @@ import { preparaArchivo, esPdf } from './archivos.js'
 import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa } from './papeleria.js'
 import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
-import { tokenValido, textoMotivo, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo, esRecargaDeDocs } from './candidatura-logica.js'
+import {
+  tokenValido, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo, esRecargaDeDocs,
+  RANGO, estadoConocido, estadoDoc, cuentaFaltan, textoFaltan, textoRechazo, TEXTO_REPETIR, anuncioSubida,
+} from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
 
 // Textos de esta vista (propuestos; el dueño los aprueba junto con Reclutamiento).
 export const TEXTOS_CANDIDATURA = {
   titulo: (n) => (n ? `${n}, estos son tus documentos` : 'Estos son tus documentos'),
-  sub: 'Tómales foto con tu teléfono. Que se lean bien.',
+  // TEXTOS POR APROBAR (provisionales, tramo 3 del pulido): contador, plazo e instrucción única.
+  cuenta: textoFaltan,
+  plazo: (f) => `Tienes hasta el ${f}.`,
+  instruccion: 'Toca «Subir» y toma una foto donde se lea todo, o elige el archivo.',
   cierre: 'Listo. Recursos Humanos va a revisar tus documentos.',
   completo: 'Ya recibimos todos tus documentos.',
-  // Plazo: sólo mientras falte algo por subir o repetir (dueño, 2026-11-30).
-  caduca: (f) => `Puedes subir tus documentos hasta el ${f}. Si necesitas más tiempo, pídele a Recursos Humanos que te mande el mensaje otra vez.`,
   recarga: 'Si cierras esta página, vuelve a entrar desde el mensaje de WhatsApp que te mandamos.',
   // PENDIENTE DE APROBACIÓN DEL DUEÑO (contrato §5: «una línea propia»).
   privacidad: 'Usamos tus documentos sólo para tu contratación en GAINCO. Para verlos, corregirlos o borrarlos escribe a info@gainco.mx.',
@@ -48,20 +52,18 @@ export const TEXTOS_CANDIDATURA = {
   sinRedTitulo: 'No pudimos abrir tus documentos',
   sinRedSub: 'Revisa la señal de tu teléfono y vuelve a intentar. Si tienes señal y sigue sin abrir, pídele a Recursos Humanos que te mande el mensaje otra vez.',
   perdidaTitulo: 'Se cerró la página al abrir la cámara',
-  perdidaSub: 'Vuelve a entrar desde el mensaje de WhatsApp que te mandamos. Para la foto, tómala con la cámara de tu teléfono y luego elígela de la galería.',
+  // TEXTO POR APROBAR (provisional, tramo 3 del pulido).
+  perdidaSub: 'Vuelve a entrar desde el mensaje de WhatsApp que te mandamos. Para que no vuelva a pasar, toma la foto con la cámara de tu teléfono y después elígela en «Subir».',
   // TEXTO POR APROBAR (provisional, tramo 0 del pulido): pantalla cuando la página se recargó.
   recargadaTitulo: 'Vuelve a entrar desde tu WhatsApp',
   recargadaSub: 'Abre el mensaje que te mandamos y toca el enlace otra vez.',
   irEmpleos: 'Ir a la página de empleos',
   yaRecibido: 'Recursos Humanos ya había recibido este documento.',
   tope: 'Ya subiste muchos archivos. Mándanos las fotos por el mismo WhatsApp donde te llegó el mensaje.',
-  estados: { falta: 'Falta', en_revision: 'En revisión', recibido: 'Recibido', repetir: 'Vuelve a tomarla' },
+  // `repetir`: respaldo sin motivo o con uno desconocido (TEXTO POR APROBAR, tramo 3).
+  estados: { falta: 'Falta', en_revision: 'En revisión', recibido: 'Recibido', repetir: TEXTO_REPETIR },
 }
 const T = TEXTOS_CANDIDATURA
-
-const RANGO = { repetir: 0, falta: 1, en_revision: 2, recibido: 3 }
-// Un estado que el sitio no conozca se pinta como «en revisión» (contrato §4).
-const estadoConocido = (e) => (Object.prototype.hasOwnProperty.call(RANGO, e) ? e : 'en_revision')
 
 const C = {
   token: null,
@@ -100,18 +102,13 @@ const botonWhatsapp = (tonal) =>
     ? `<md-${tonal ? 'filled-tonal' : 'filled'}-button class="ancho" href="https://wa.me/${CONTACTO.replace(/\D/g, '')}" target="_blank" rel="noopener">${UI.whatsapp.replace('<svg', '<svg slot="icon"')}Escríbenos por WhatsApp</md-${tonal ? 'filled-tonal' : 'filled'}-button>`
     : ''
 
-function estadoDoc(doc) {
-  if (doc.estado) return estadoConocido(doc.estado)
-  const partes = doc.partes.slice(0, Math.max(1, Number(doc.partes_requeridas) || 1))
-  return partes.map((p) => estadoConocido(p.estado)).sort((a, b) => RANGO[a] - RANGO[b])[0] || 'falta'
-}
-
-// Estado por rol semántico (con etiqueta e ícono, nunca sólo color).
+// Estado por rol semántico (con etiqueta e ícono, nunca sólo color). Botón: «Subir» si falta,
+// «Subir otra» si hay que repetirla o si ya está en revisión (P15).
 function estadoParte(doc, parte) {
   const e = estadoConocido(parte.estado || (parte.subido ? 'en_revision' : 'falta'))
   if (e === 'recibido') return { texto: T.estados.recibido, rol: 'positivo', boton: null }
-  if (e === 'en_revision') return { texto: T.estados.en_revision, rol: 'informativo', boton: 'cambiar' }
-  if (e === 'repetir') return { texto: textoMotivo(e, parte.motivo) || T.estados.repetir, rol: 'advertencia', boton: 'subir' }
+  if (e === 'en_revision') return { texto: T.estados.en_revision, rol: 'informativo', boton: 'otra' }
+  if (e === 'repetir') return { texto: textoRechazo(parte.motivo), rol: 'advertencia', boton: 'otra' }
   return { texto: esDeDosLados(doc) ? T.estados.falta : ayudaDoc(doc), rol: 'neutro', boton: 'subir' }
 }
 
@@ -148,20 +145,25 @@ const V = {
 
   lista: () => {
     const d = C.data
-    const todosEnviados = d.documentos.every((x) => ['en_revision', 'recibido'].includes(estadoDoc(x)))
+    const cuenta = cuentaFaltan(d.documentos)
+    const todosEnviados = cuenta.n === 0
     const cierre = d.completo
       ? `<p class="nota exito" role="status">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${T.completo}</span></p>`
       : todosEnviados
         ? `<p class="nota exito" role="status">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${T.cierre}</span></p>`
         : ''
-    const caduca = !todosEnviados ? fechaPlazo(d.caduca_el) : ''
+    const plazo = fechaPlazo(d.caduca_el)
+    // P14: mientras falte algo, cuánto falta y, en el renglón de abajo, el plazo y la instrucción.
+    const cuentaHtml = todosEnviados
+      ? ''
+      : `<p class="cuenta">${esc(T.cuenta(cuenta))}</p>
+      <p class="sub">${plazo ? `${esc(T.plazo(plazo))} ` : ''}${T.instruccion}</p>`
     return `${barra()}<main class="contenido">
       <h1 tabindex="-1">${esc(T.titulo(d.nombre))}</h1>
       ${cierre}
-      ${!todosEnviados ? `<p class="sub">${T.sub}</p>` : ''}
+      ${cuentaHtml}
       ${C.aviso ? `<p class="nota" role="status">${esc(C.aviso)}</p>` : ''}
       <div class="docs" id="docs">${listaDocs()}</div>
-      ${caduca ? `<p class="ayuda">${esc(T.caduca(caduca))}</p>` : ''}
       <p class="ayuda">${T.recarga}</p>
       <p class="ayuda">${T.privacidad.replace('info@gainco.mx', '<a href="mailto:info@gainco.mx">info@gainco.mx</a>')}</p>
     </main>${CONTACTO ? `<div class="pie">${botonWhatsapp(true)}</div>` : ''}`
@@ -310,7 +312,7 @@ async function intenta(k) {
     versionData += 1
     if (data && Array.isArray(data.documentos)) C.data = data
     const doc = C.data.documentos.find((x) => x.clave === clave)
-    avisa(`${doc ? doc.etiqueta : 'Documento'}: ${T.estados.en_revision.toLowerCase()}.`)
+    avisa(anuncioSubida(doc ? doc.etiqueta : 'Documento', cuentaFaltan(C.data.documentos)))
   } catch (e) {
     enVuelo -= 1
     if (e.status === 404) {
