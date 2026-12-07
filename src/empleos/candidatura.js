@@ -49,6 +49,9 @@ export const TEXTOS_CANDIDATURA = {
   sinRedSub: 'Revisa la señal de tu teléfono y vuelve a intentar. Si tienes señal y sigue sin abrir, pídele a Recursos Humanos que te mande el mensaje otra vez.',
   perdidaTitulo: 'Se cerró la página al abrir la cámara',
   perdidaSub: 'Vuelve a entrar desde el mensaje de WhatsApp que te mandamos. Para la foto, tómala con la cámara de tu teléfono y luego elígela de la galería.',
+  // TEXTO POR APROBAR (provisional, tramo 0 del pulido): pantalla cuando la página se recargó.
+  recargadaTitulo: 'Vuelve a entrar desde tu WhatsApp',
+  recargadaSub: 'Abre el mensaje que te mandamos y toca el enlace otra vez.',
   irEmpleos: 'Ir a la página de empleos',
   yaRecibido: 'Recursos Humanos ya había recibido este documento.',
   tope: 'Ya subiste muchos archivos. Mándanos las fotos por el mismo WhatsApp donde te llegó el mensaje.',
@@ -182,9 +185,9 @@ const V = {
   },
 
   perdida: () => `${barra()}<main class="contenido centro">
-      <span class="circulo">${UI.camara}</span>
-      <h1 tabindex="-1">${C.porRecarga ? T.vencidoTitulo : T.perdidaTitulo}</h1>
-      <p class="sub">${C.porRecarga ? T.recarga : T.perdidaSub}</p>
+      <span class="circulo">${C.porRecarga ? UI.doc : UI.camara}</span>
+      <h1 tabindex="-1">${C.porRecarga ? T.recargadaTitulo : T.perdidaTitulo}</h1>
+      <p class="sub">${C.porRecarga ? T.recargadaSub : T.perdidaSub}</p>
     </main><div class="pie">${botonWhatsapp(false)}<md-filled-tonal-button data-c="ir-empleos">${T.irEmpleos}</md-filled-tonal-button></div>`,
 }
 
