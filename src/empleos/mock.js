@@ -25,6 +25,7 @@
 //   a… mezcla de estados, lista de planta Nemak (con constancia fiscal, sin NSS)
 //   b… todo recibido          c… enlace que ya no sirve (404)
 //   d… 409: RH confirma la CURP justo cuando el candidato la vuelve a subir
+//   6… 409 que completa: sólo falta el comprobante y RH lo confirma al subirlo
 //   e… una casilla para repetir y lo demás en revisión
 //   f… otra planta: lista distinta (acta, CURP y fotografía), todo por subir
 //   0… tope de archivos (422)  ·  cualquier otro token: 404
@@ -183,6 +184,7 @@ const ESCENARIOS_CAND = {
   a: { nombre: 'María', caduca_el: '2026-12-14', docs: NEMAK(['recibido', 'en_revision', 'falta', 'repetir', 'en_revision', 'falta']) },
   b: { nombre: 'José', caduca_el: '2026-12-14', docs: NEMAK(['recibido', 'recibido', 'recibido', 'recibido', 'recibido', 'recibido']) },
   d: { nombre: 'Luis', caduca_el: '2026-12-14', docs: NEMAK(['recibido', 'en_revision', 'falta', 'falta', 'falta', 'falta']), confirmaAlSubir: 'curp' },
+  6: { nombre: 'Gloria', caduca_el: '2026-12-14', docs: NEMAK(['en_revision', 'en_revision', 'falta', 'en_revision', 'en_revision', 'en_revision']), confirmaAlSubir: 'comprobante_domicilio' },
   e: { nombre: 'Ana', caduca_el: '2026-12-14', docs: NEMAK(['en_revision', 'en_revision', 'repetir', 'en_revision', 'en_revision', 'en_revision']) },
   f: { nombre: 'Pedro', caduca_el: '2026-12-10', docs: [docCand('acta_nacimiento', 'Acta de nacimiento', 1, ['falta']), docCand('curp', 'CURP', 1, ['falta']), docCand('fotografia', 'Fotografía', 1, ['falta'])] },
   0: { nombre: 'Rosa', caduca_el: '2026-12-14', docs: NEMAK(['falta', 'falta', 'falta', 'falta', 'falta', 'falta']), tope: true },

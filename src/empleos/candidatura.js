@@ -376,7 +376,9 @@ async function intenta(k) {
       // que ya estaba en pantalla se queda y la nota se ve (nunca la pantalla de error).
       delete C.subidas[k]
       C.aviso = T.yaRecibido
-      avisa(T.yaRecibido)
+      // Para el cierre cuenta como una subida de esta visita: si el 409 deja todo enviado, la vista
+      // va al cierre igual que tras una subida normal.
+      huboSubida = true
       if (enVuelo === 0) debeRecargar = false
       // El servidor acaba de decir que ya la tiene: la fila queda «Recibido» aunque el refresco falle.
       const dc = C.data && C.data.documentos && C.data.documentos.find((x) => x.clave === clave)
@@ -386,7 +388,8 @@ async function intenta(k) {
         if (dc.estado && (Number(dc.partes_requeridas) || 1) <= 1) dc.estado = 'recibido'
       }
       if (await recargaSilenciosa()) return
-      repintaDocs()
+      // Si llevó al cierre, el cierre es lo único que se anuncia; si no, «ya lo habíamos recibido».
+      if (!repintaDocs()) avisa(T.yaRecibido)
       return
     }
     const m = mensajeError(e)
