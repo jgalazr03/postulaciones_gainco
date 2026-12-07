@@ -7,7 +7,7 @@
 //   tarjetaDoc(doc, { destacado, subidas, estadoParte, accion })  → HTML de la tarjeta
 //     - `subidas`: mapa 'CLAVE:parte' → { estado: 'preparando'|'subiendo'|'error', pct, msg, prep, pdf, lenta }
 //     - `estadoParte(doc, parte)` (opcional): { texto, rol: 'positivo'|'informativo'|'advertencia'|'neutro',
-//        boton: 'subir'|'otra'|null }. Sin él se pinta como la postulación (Subido / Falta / «Cambiar»).
+//        boton: 'subir'|'otra'|'volver'|null }. Sin él se pinta como la postulación (Subido / Falta / «Cambiar»).
 //        Con él (candidatura), un error sin archivo preparado también ofrece «Subir otra».
 //     - `accion`: nombre del atributo de acción de los botones (`data-a` en la postulación,
 //        `data-c` en la candidatura, para que cada vista atienda sólo sus botones).
@@ -83,6 +83,11 @@ export function filaParte(doc, parte, { grande = false, subidas = {}, estadoPart
     `<md-filled-tonal-button class="chico" data-${accion}="subir" ${datos} aria-label="${etiqueta} ${esc(quien)}">${texto}</md-filled-tonal-button>`
   // Candidatura (P15): «Subir otra», con «Subir otra: {Documento, lado}» para el lector.
   const btnOtra = () => btnSubir('Subir otra', 'Subir otra:')
+  // Candidatura, parte ya en revisión: reemplazarla es opcional, así que va como botón de TEXTO
+  // (menos énfasis que «Subir» de lo que falta), con el mismo blanco de 48 px.
+  // TEXTO POR APROBAR (provisional, revisión del tramo 3): «Volver a subir».
+  const btnVolver = () =>
+    `<md-text-button class="chico" data-${accion}="subir" ${datos} aria-label="Volver a subir: ${esc(quien)}">Volver a subir</md-text-button>`
 
   if (s && s.estado !== 'error') {
     const t = s.estado === 'preparando' ? (s.pdf ? 'Preparando…' : 'Preparando la foto…') : s.lenta ? TEXTO_LENTA : `Subiendo… ${Math.round((s.pct || 0) * 100)}%`
@@ -103,6 +108,7 @@ export function filaParte(doc, parte, { grande = false, subidas = {}, estadoPart
     estado = `<span class="estado ${r.clase}">${r.icono}</span>`
     detalle = `<small class="${r.texto}">${esc(ev.texto)}</small>`
     if (ev.boton === 'otra') boton = btnOtra()
+    else if (ev.boton === 'volver') boton = btnVolver()
     else if (ev.boton === 'subir') boton = btnSubir('Subir', 'Subir')
   } else if (parte.subido) {
     boton = btnSubir('Cambiar', 'Cambiar')

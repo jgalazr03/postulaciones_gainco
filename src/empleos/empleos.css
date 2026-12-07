@@ -1038,6 +1038,16 @@ md-outlined-select {
   flex: none;
 }
 
+/* «Volver a subir» (parte en revisión): botón de texto con el mismo blanco de 48 px que «Subir». */
+.parte md-text-button.chico {
+  --md-text-button-container-height: 48px;
+  --md-text-button-label-text-size: 16px;
+  --md-text-button-leading-space: 12px;
+  --md-text-button-trailing-space: 12px;
+  flex: none;
+  min-width: 48px;
+}
+
 .parte md-linear-progress {
   width: 100%;
   --md-linear-progress-track-shape: 3px;

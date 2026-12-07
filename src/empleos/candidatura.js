@@ -109,11 +109,11 @@ const botonWhatsapp = (tonal) =>
     : ''
 
 // Estado por rol semántico (con etiqueta e ícono, nunca sólo color). Botón: «Subir» si falta,
-// «Subir otra» si hay que repetirla o si ya está en revisión (P15).
+// «Subir otra» si hay que repetirla (P15) y «Volver a subir», de texto, si ya está en revisión.
 function estadoParte(doc, parte) {
   const e = estadoConocido(parte.estado || (parte.subido ? 'en_revision' : 'falta'))
   if (e === 'recibido') return { texto: T.estados.recibido, rol: 'positivo', boton: null }
-  if (e === 'en_revision') return { texto: T.estados.en_revision, rol: 'informativo', boton: 'otra' }
+  if (e === 'en_revision') return { texto: T.estados.en_revision, rol: 'informativo', boton: 'volver' }
   if (e === 'repetir') return { texto: textoRechazo(parte.motivo), rol: 'advertencia', boton: 'otra' }
   return { texto: esDeDosLados(doc) ? T.estados.falta : ayudaDoc(doc), rol: 'neutro', boton: 'subir' }
 }
