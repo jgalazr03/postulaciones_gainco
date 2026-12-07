@@ -5,6 +5,7 @@ const CLAVE_TOKEN = 'gainco_empleos_token_v1'
 const CLAVE_BORRADOR = 'gainco_empleos_borrador_v1'
 const CLAVE_CAMARA = 'gainco_empleos_camara_v1'
 const CLAVE_DOCS = 'gainco_empleos_docs_v1'
+const CLAVE_VISTA_DOCS = 'gainco_empleos_vista_docs_v1'
 
 // El borrador vive en el teléfono, que en planta se presta: a los 30 días se borra solo.
 // `Date.now()` aquí es estado local de interfaz, no un timestamp de negocio.
@@ -95,4 +96,23 @@ export const enlaceDocs = {
   },
   guardar: (c) => escribe(CLAVE_DOCS, { ...c, t: Date.now() }, 'sessionStorage'),
   borrar: () => escribe(CLAVE_DOCS, null, 'sessionStorage'),
+}
+
+// «Esta pestaña tenía abierta Tus documentos»: una marca SIN token (sólo la hora), para que si la
+// persona recarga la página (o tira hacia abajo en Android) y el enlace ya no está, se le diga que
+// vuelva a entrar desde el mensaje de WhatsApp en lugar de caer en la portada sin explicación. No
+// guarda nada con qué entrar; la recarga sigue perdiendo la sesión a propósito. Se usa una vez.
+// sessionStorage: no sobrevive a cerrar la pestaña.
+export const vistaDocs = {
+  hay: () => {
+    const c = lee(CLAVE_VISTA_DOCS, 'sessionStorage')
+    if (!c || typeof c !== 'object' || typeof c.t !== 'number') return false
+    if (Date.now() - c.t > VIGENCIA_CAMARA) {
+      escribe(CLAVE_VISTA_DOCS, null, 'sessionStorage')
+      return false
+    }
+    return true
+  },
+  marcar: () => escribe(CLAVE_VISTA_DOCS, { t: Date.now() }, 'sessionStorage'),
+  borrar: () => escribe(CLAVE_VISTA_DOCS, null, 'sessionStorage'),
 }

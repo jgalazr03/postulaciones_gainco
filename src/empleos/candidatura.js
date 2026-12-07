@@ -14,13 +14,14 @@
 //   vista EN LUGAR de `arranca()` de la postulación.
 // - Pinta la lista que manda el servidor (no el catálogo fijo), primero lo que falta o hay que
 //   repetir. Sin botón de enviar: cada archivo cuenta al subirlo y RH lo revisa.
-// - Al recargar sin el fragmento se pierde la sesión (es lo que pide el contrato): se ve la
-//   portada normal y la vista lo avisa en una línea. Si Android recarga la página al abrir la
+// - Al recargar sin el fragmento se pierde la sesión (es lo que pide el contrato): una marca sin
+//   token (`vistaDocs`) hace que se vea «vuelve a entrar desde el mensaje de WhatsApp» en lugar
+//   de la portada (una sola vez). Si Android recarga la página al abrir la
 //   cámara, el token guardado deja seguir donde se quedó; sin token válido y vigente, la marca
 //   `camara` lleva a la pantalla «Se cerró la página al abrir la cámara».
 
 import { apiCandidatura } from './api.js'
-import { camara, enlaceDocs } from './almacen.js'
+import { camara, enlaceDocs, vistaDocs } from './almacen.js'
 import { preparaArchivo, esPdf } from './archivos.js'
 import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa } from './papeleria.js'
 import { ISOTIPO, UI } from './ui-iconos.js'
@@ -62,6 +63,7 @@ const estadoConocido = (e) => (Object.prototype.hasOwnProperty.call(RANGO, e) ? 
 const C = {
   token: null,
   v: 'cargando', // cargando | lista | vencido | sinred | perdida
+  porRecarga: false, // «perdida» por recarga de la página (no por la cámara)
   data: null,
   err: null, // texto de la pantalla «sin red»
   ocupado: false,
@@ -181,8 +183,8 @@ const V = {
 
   perdida: () => `${barra()}<main class="contenido centro">
       <span class="circulo">${UI.camara}</span>
-      <h1 tabindex="-1">${T.perdidaTitulo}</h1>
-      <p class="sub">${T.perdidaSub}</p>
+      <h1 tabindex="-1">${C.porRecarga ? T.vencidoTitulo : T.perdidaTitulo}</h1>
+      <p class="sub">${C.porRecarga ? T.recarga : T.perdidaSub}</p>
     </main><div class="pie">${botonWhatsapp(false)}<md-filled-tonal-button data-c="ir-empleos">${T.irEmpleos}</md-filled-tonal-button></div>`,
 }
 
@@ -225,6 +227,7 @@ async function cargar(cambio = true) {
     if (e.status === 404) {
       C.v = 'vencido'
       enlaceDocs.borrar()
+      vistaDocs.borrar()
     } else {
       C.v = 'sinred'
       C.err = e.status === 0 ? null : e.status === 429 ? 'Hay mucha gente entrando ahora. Espera un minuto y vuelve a intentar.' : 'Algo falló de nuestro lado. Intenta de nuevo en un momento.'
@@ -279,6 +282,7 @@ async function recargaSilenciosa() {
       C.subidas = {}
       C.v = 'vencido'
       enlaceDocs.borrar()
+      vistaDocs.borrar()
       pinta(true)
       return true
     }
@@ -311,6 +315,7 @@ async function intenta(k) {
       C.subidas = {}
       C.v = 'vencido'
       enlaceDocs.borrar()
+      vistaDocs.borrar()
       pinta(true)
       return
     }
@@ -387,6 +392,7 @@ const ACCIONES = {
   'ir-empleos': () => {
     window.__empleosCandidatura = false
     enlaceDocs.borrar()
+    vistaDocs.borrar()
     C.v = 'fuera'
     if (alSeguir) alSeguir()
   },
@@ -456,6 +462,8 @@ export function arrancaCandidatura(recuperado = null) {
     pinta(true)
     return
   }
+  // Marca sin token: si la persona recarga, main.js le dice que vuelva a entrar desde WhatsApp.
+  vistaDocs.marcar()
   C.v = 'cargando'
   pinta(false)
   cargar(true)
@@ -472,14 +480,18 @@ export function recuperaCandidatura() {
 }
 
 // Android recargó la página al abrir la cámara y la marca no trae token válido (respaldo).
+// También cuando la página se recargó con «Tus documentos» abierta (marca `vistaDocs`, sin token).
 export function candidaturaPerdida() {
   const c = camara.leer()
-  return !!(c && c.v === 'candidatura')
+  return !!(c && c.v === 'candidatura') || vistaDocs.hay()
 }
 
 export function muestraCandidaturaPerdida(seguir) {
   prepara()
+  const c = camara.leer()
+  C.porRecarga = !(c && c.v === 'candidatura')
   soltarTodo(camara, enlaceDocs)
+  vistaDocs.borrar()
   alSeguir = seguir
   C.v = 'perdida'
   pinta(true)

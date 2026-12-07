@@ -11,7 +11,7 @@ const TOKEN = 'ab12'.repeat(16)
 // `almacen.js` real (sessionStorage de mentira y reloj controlado): comprueba la vigencia de verdad.
 const mem = new Map()
 globalThis.window = { sessionStorage: { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) } }
-const { camara, enlaceDocs } = await import('../src/empleos/almacen.js')
+const { camara, enlaceDocs, vistaDocs } = await import('../src/empleos/almacen.js')
 const CLAVE_DOCS = 'gainco_empleos_docs_v1'
 const CLAVE_CAMARA = 'gainco_empleos_camara_v1'
 const ahora = Date.now
@@ -118,4 +118,17 @@ test('esErrorDeValidacion: 400 con code VALIDATION_ERROR y ningún otro', () => 
   assert.equal(esErrorDeValidacion({ status: 400 }), false)
   assert.equal(esErrorDeValidacion({ status: 422, code: 'VALIDATION_ERROR' }), false)
   assert.equal(esErrorDeValidacion(null), false)
+})
+
+test('vistaDocs: marca sin token, vigente 30 min, se borra', () => {
+  limpia()
+  assert.equal(vistaDocs.hay(), false)
+  vistaDocs.marcar()
+  assert.equal(vistaDocs.hay(), true)
+  assert.doesNotMatch([...mem.values()].join(' '), /[a-f0-9]{64}/i)
+  assert.equal(conReloj(() => vistaDocs.hay(), 29 * 60 * 1000), true)
+  assert.equal(conReloj(() => vistaDocs.hay(), 31 * 60 * 1000), false)
+  vistaDocs.marcar()
+  vistaDocs.borrar()
+  assert.equal(vistaDocs.hay(), false)
 })
