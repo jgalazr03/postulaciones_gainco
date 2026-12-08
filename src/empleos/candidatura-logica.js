@@ -87,8 +87,10 @@ export function cuentaFaltan(documentos, estado = estadoDoc) {
 }
 
 // TEXTO POR APROBAR (provisional, tramo 3 del pulido; «documentos» agregado en la revisión: «3 de 5»
-// a secas obliga a inferir de qué).
-export const textoFaltan = ({ n, m }) => (n === 1 ? `Te falta 1 de ${m} documentos` : `Te faltan ${n} de ${m} documentos`)
+// a secas obliga a inferir de qué). El verbo concuerda con N y el sustantivo con M: «Te falta 1 de 1
+// documento», «Te falta 1 de 5 documentos», «Te faltan 2 de 5 documentos».
+export const textoFaltan = ({ n, m }) =>
+  `${n === 1 ? 'Te falta' : 'Te faltan'} ${n} de ${m} ${m === 1 ? 'documento' : 'documentos'}`
 
 // Todo enviado: nada en «falta» ni en «repetir» (lo que hay está en revisión o recibido).
 export const todosEnviados = (documentos, estado = estadoDoc) => cuentaFaltan(documentos, estado).n === 0

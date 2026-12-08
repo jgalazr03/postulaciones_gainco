@@ -179,6 +179,15 @@ test('textoFaltan: singular con uno, plural con varios', () => {
   assert.equal(textoFaltan({ n: 2, m: 6 }), 'Te faltan 2 de 6 documentos')
 })
 
+test('textoFaltan: con una lista de un solo documento, «documento» en singular', () => {
+  assert.equal(textoFaltan({ n: 1, m: 1 }), 'Te falta 1 de 1 documento')
+  assert.equal(textoFaltan({ n: 1, m: 5 }), 'Te falta 1 de 5 documentos')
+  assert.equal(textoFaltan({ n: 2, m: 2 }), 'Te faltan 2 de 2 documentos')
+  // El anuncio al lector usa el mismo texto.
+  assert.equal(anuncioSubida('INE', { n: 1, m: 1 }), 'INE: en revisión. Te falta 1 de 1 documento.')
+  assert.equal(anuncioSubida('INE', { n: 1, m: 5 }), 'INE: en revisión. Te falta 1 de 5 documentos.')
+})
+
 test('todosEnviados: sólo sin nada en «falta» ni «repetir»', () => {
   assert.equal(todosEnviados([doc('a', ['recibido']), doc('b', ['en_revision'])]), true)
   assert.equal(todosEnviados([doc('a', ['recibido']), doc('b', ['repetir'])]), false)
