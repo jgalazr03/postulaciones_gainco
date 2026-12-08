@@ -1,0 +1,122 @@
+// Cableado de la vista «Tus documentos» (`candidatura.js`) con el simulado y un DOM de mentira
+// (`dom-falso.js`): lo que la lógica pura no alcanza a fijar. Cada prueba arranca una copia nueva
+// de la vista. Tarda unos segundos: el simulado espera como el servidor (450 ms la lista, ~1.3 s
+// una subida).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { creaPagina } from './dom-falso.js'
+
+// `import.meta.env` lo resuelve Vite: se copia `src/empleos` a un temporal con las variables fijas
+// (simulado encendido, sin WhatsApp de contacto).
+const orig = new URL('../src/empleos/', import.meta.url)
+const tmp = mkdtempSync(join(tmpdir(), 'empleos-vista-'))
+for (const f of readdirSync(orig).filter((x) => x.endsWith('.js'))) {
+  const src = readFileSync(new URL(f, orig), 'utf8')
+    .replaceAll('import.meta.env.VITE_API_BASE', "''")
+    .replaceAll('import.meta.env.VITE_EMPLEOS_MOCK', "'1'")
+    .replaceAll('import.meta.env.VITE_CONTACT_WHATSAPP', "''")
+  writeFileSync(join(tmp, f), src)
+}
+let copias = 0
+const vista = () => import(`${pathToFileURL(join(tmp, 'candidatura.js')).href}?copia=${++copias}`)
+
+const TOKEN = (c) => c.repeat(64)
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms))
+async function hasta(cond, que, ms = 6000) {
+  const fin = Date.now() + ms
+  while (!cond()) {
+    if (Date.now() > fin) throw new Error(`No pasó a tiempo: ${que}`)
+    await pausa(25)
+  }
+}
+
+// Abre `#d=<token>` y espera la lista.
+async function abre(letra, search = '') {
+  const p = creaPagina({ hash: `#d=${TOKEN(letra)}`, search })
+  const { arrancaCandidatura } = await vista()
+  arrancaCandidatura()
+  await hasta(() => p.app.querySelector('#docs'), 'la lista')
+  return p
+}
+
+// Orden de las tarjetas por su etiqueta.
+const ETIQUETAS = ['INE', 'Comprobante de domicilio', 'Constancia de situación fiscal', 'CURP', 'Acta de nacimiento']
+const orden = (p) => p.app.querySelectorAll('#docs .doc').map((d) => ETIQUETAS.find((e) => d.textContent.trim().startsWith(e)))
+
+// Toca el botón de esa parte (el toque le da el foco), elige un PDF y espera a que termine la
+// subida (sin barra) y a que `avisa` escriba (50 ms).
+async function sube(p, k) {
+  const boton = p.app.querySelector(`#docs [data-k="${k}"]`)
+  assert.ok(boton, `no hay botón para ${k}`)
+  boton.focus()
+  p.app.dispara('click', { target: boton })
+  p.archivo.files = [new File(['%PDF-1.4\n%prueba\n'], 'doc.pdf', { type: 'application/pdf' })]
+  p.archivo.dispara('change')
+  await hasta(() => p.app.querySelector('[data-progreso]'), 'la barra de la subida')
+  await hasta(() => !p.app.querySelector('[data-progreso]'), 'el fin de la subida')
+  await pausa(150)
+}
+
+test('vista: al cargar, lo que está en revisión ofrece «Volver a subir» como botón de texto', async () => {
+  const p = await abre('a')
+  const curp = p.app.querySelector('#docs [data-k="curp:1"]')
+  assert.equal(curp.tagName, 'MD-TEXT-BUTTON')
+  assert.equal(curp.textContent.trim(), 'Volver a subir')
+  assert.equal(curp.getAttribute('aria-label'), 'Volver a subir: CURP')
+  // Lo que falta o hay que repetir sigue siendo tonal.
+  assert.equal(p.app.querySelector('#docs [data-k="comprobante_domicilio:1"]').tagName, 'MD-FILLED-TONAL-BUTTON')
+  assert.equal(p.app.querySelector('#docs [data-k="ine:1"]').textContent.trim(), 'Subir otra')
+  assert.equal(p.app.querySelector('#docs [data-k="ine:1"]').tagName, 'MD-FILLED-TONAL-BUTTON')
+})
+
+test('vista: subir no reordena la lista; el foco vuelve a la parte y se anuncia cuánto falta', async () => {
+  const p = await abre('a')
+  const inicial = ['INE', 'Comprobante de domicilio', 'Constancia de situación fiscal', 'CURP', 'Acta de nacimiento']
+  assert.deepEqual(orden(p), inicial)
+  await sube(p, 'comprobante_domicilio:1')
+  // El comprobante pasó a «En revisión»: por estado iría después de la constancia, pero no salta.
+  assert.deepEqual(orden(p), inicial)
+  const foco = p.document.activeElement
+  assert.equal(foco.dataset.k, 'comprobante_domicilio:1')
+  assert.equal(foco.tagName, 'MD-TEXT-BUTTON')
+  assert.deepEqual(p.dichos, ['Comprobante de domicilio: en revisión. Te faltan 2 de 5 documentos.'])
+})
+
+test('vista: un error de subida se anuncia una sola vez y la fila no lleva role="alert"', async () => {
+  const p = await abre('a', '?mock=fallasubida')
+  await sube(p, 'comprobante_domicilio:1')
+  assert.equal(p.app.querySelectorAll('[role="alert"]').length, 0)
+  assert.deepEqual(p.dichos, ['Se cortó la conexión. Toca «Reintentar».'])
+  assert.equal(p.app.querySelector('#docs [data-k="comprobante_domicilio:1"]').textContent.trim(), 'Reintentar')
+})
+
+test('vista: un 409 que deja todo enviado lleva al cierre, con el foco en la nota y sin otro anuncio', async () => {
+  const p = await abre('6')
+  await sube(p, 'comprobante_domicilio:1')
+  await pausa(500) // el 409 vuelve a pedir la lista
+  const foco = p.document.activeElement
+  assert.equal(foco.tagName, 'P')
+  assert.equal(foco.getAttribute('class'), 'nota exito')
+  assert.equal(p.anuncio.textContent, '')
+  assert.deepEqual(p.dichos, [])
+})
+
+test('vista: volver con atrás desde la caché olvida la sesión y pide entrar otra vez desde WhatsApp', async () => {
+  const p = await abre('a')
+  assert.equal(p.window.sessionStorage.mem.has('gainco_empleos_vista_docs_v1'), true)
+  // Un `pageshow` normal (sin caché) no hace nada.
+  p.window.dispara('pageshow', { persisted: false })
+  assert.equal(p.app.querySelector('h1').textContent, 'María, estos son tus documentos')
+  p.window.dispara('pageshow', { persisted: true })
+  assert.equal(p.app.querySelector('h1').textContent, 'Vuelve a entrar desde tu WhatsApp')
+  assert.equal(p.document.activeElement, p.app.querySelector('h1'))
+  assert.doesNotMatch(p.document.body.textContent, /María/)
+  assert.equal(p.window.sessionStorage.mem.size, 0)
+  // Un segundo `pageshow` no cambia nada.
+  p.window.dispara('pageshow', { persisted: true })
+  assert.equal(p.app.querySelector('h1').textContent, 'Vuelve a entrar desde tu WhatsApp')
+})

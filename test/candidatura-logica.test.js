@@ -272,6 +272,14 @@ test('cierre: la página que arranca terminada no se mueve, ni tras «Volver a s
   assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), false)
 })
 
+test('cierre: cargar otra vez la lista olvida las subidas anteriores', () => {
+  const c = creaCierre()
+  c.arranca(pendientes())
+  c.subidaHecha()
+  c.arranca(pendientes()) // nueva carga (p. ej. «Intentar de nuevo»): ninguna subida de esta carga
+  assert.equal(c.revisa({ documentos: terminados(), enVuelo: 0 }), false)
+})
+
 test('cierre: con subidas simultáneas sólo actúa el repintado final', () => {
   const c = creaCierre()
   c.arranca(pendientes())
