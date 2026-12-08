@@ -352,3 +352,13 @@ test('ordenaDocs: al cargar, repetir → falta → en revisión → recibido; lu
   assert.deepEqual(ordenaDocs([...despues, doc('nss', ['falta'])], orden).map((d) => d.clave), ['ine', 'comp', 'curp', 'acta', 'nss'])
   assert.deepEqual(ordenaDocs(undefined), [])
 })
+
+import { focoCercano } from '../src/empleos/candidatura-logica.js'
+
+test('focoCercano: el siguiente botón de la lista; si no hay, el anterior; si no queda ninguno, null', () => {
+  const todas = ['comp:1', 'ine:1', 'ine:2', 'curp:1', 'acta:1']
+  assert.equal(focoCercano('ine:2', todas, ['comp:1', 'curp:1']), 'curp:1')
+  assert.equal(focoCercano('curp:1', todas, ['comp:1', 'ine:1']), 'ine:1')
+  assert.equal(focoCercano('curp:1', todas, []), null)
+  assert.equal(focoCercano('nss:1', todas, ['comp:1']), null)
+})

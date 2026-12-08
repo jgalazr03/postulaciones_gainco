@@ -120,3 +120,17 @@ test('vista: volver con atrás desde la caché olvida la sesión y pide entrar o
   p.window.dispara('pageshow', { persisted: true })
   assert.equal(p.app.querySelector('h1').textContent, 'Vuelve a entrar desde tu WhatsApp')
 })
+
+test('vista: tras un 409 que no completa la lista, el foco va al botón más cercano (nunca a <body>) y se anuncia una vez', async () => {
+  const p = await abre('d')
+  // Orden de Luis: comprobante, INE (2 lados), constancia, CURP (en revisión), acta (recibida).
+  await sube(p, 'curp:1')
+  await pausa(500) // el 409 vuelve a pedir la lista
+  assert.match(p.app.querySelector('#docs').textContent, /CURP\s*Recibido/)
+  assert.equal(p.app.querySelector('#docs [data-k="curp:1"]'), null)
+  const foco = p.document.activeElement
+  assert.notEqual(foco, p.document.body)
+  // Después de la CURP sólo queda el acta, ya recibida: el más cercano es el de antes (constancia).
+  assert.equal(foco.dataset.k, 'constancia_fiscal:1')
+  assert.deepEqual(p.dichos, ['Recursos Humanos ya había recibido este documento.'])
+})

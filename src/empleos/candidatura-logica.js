@@ -181,3 +181,15 @@ export function ordenaDocs(documentos, orden = null, estado = estadoDoc) {
     .sort((a, b) => a.p - b.p || a.r - b.r || a.i - b.i)
     .map((x) => x.d)
 }
+
+// Foco de reemplazo cuando la parte `k` ya no tiene botón: el primer botón después de ella en el
+// orden de la lista (`todas`, claves «clave:parte»); si no hay, el último antes. `conBoton`: las
+// partes que sí tienen botón. Null si `k` no está o no queda ninguno.
+export function focoCercano(k, todas, conBoton) {
+  const i = (todas || []).indexOf(k)
+  if (i < 0) return null
+  const hay = new Set(conBoton || [])
+  for (let j = i + 1; j < todas.length; j++) if (hay.has(todas[j])) return todas[j]
+  for (let j = i - 1; j >= 0; j--) if (hay.has(todas[j])) return todas[j]
+  return null
+}

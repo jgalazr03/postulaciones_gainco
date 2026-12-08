@@ -23,12 +23,13 @@
 import { apiCandidatura } from './api.js'
 import { camara, enlaceDocs, vistaDocs } from './almacen.js'
 import { preparaArchivo, esPdf } from './archivos.js'
-import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa } from './papeleria.js'
+import { tarjetaDoc, esDeDosLados, ayudaDoc, mensajeSubida, subeConProgreso, avisa, partesVisibles } from './papeleria.js'
 import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
 import {
   tokenValido, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo,
   estadoConocido, ordenaDocs, cuentaFaltan, textoFaltan, textoRechazo, TEXTO_REPETIR, anuncioSubida, creaCierre, llevaAlCierre, esPerdida,
+  focoCercano,
 } from './candidatura-logica.js'
 
 const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
@@ -232,8 +233,20 @@ function repintaDocs() {
   window.scrollTo(0, y)
   if (revisaCierre(!fuera)) return true
   const k = enDocs || (perdido ? C.focoDoc : null)
-  if (k) enfoca(app.querySelector(`#docs [data-k="${k}"]`))
+  if (k) enfoca(app.querySelector(`#docs [data-k="${k}"]`) || focoSustituto(k))
   return false
+}
+
+// La parte ya no tiene botón porque quedó «Recibido» (un 409): el foco va al botón más cercano de la
+// lista (el siguiente; si no hay, el anterior) y, si no queda ninguno, al título; nunca a <body>.
+// No anuncia nada: lo que se dice sigue siendo el único `avisa` de quien llamó. Mientras la parte
+// sube o muestra su error no se sustituye (al terminar el foco vuelve a ella).
+function focoSustituto(k) {
+  if (C.subidas[k]) return null
+  const partes = ordenados().flatMap((d) => partesVisibles(d).map((p) => `${d.clave}:${p.parte}`))
+  const conBoton = Array.from(app.querySelectorAll('#docs [data-k]'), (el) => el.dataset.k)
+  const otro = focoCercano(k, partes, conBoton)
+  return otro ? app.querySelector(`#docs [data-k="${otro}"]`) : app.querySelector('h1')
 }
 
 // ======================= Cierre (P13) =======================
