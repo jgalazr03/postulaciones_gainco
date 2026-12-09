@@ -1,0 +1,18 @@
+import { createRequire } from 'node:module'
+const require = createRequire('/Users/jesusalonsogalazreyes/Developer/GAINCO/Suite/.agent-workspace/worktrees/reclutamiento-e4-fe/package.json')
+const { chromium } = require('playwright')
+const b = await chromium.launch()
+const ctx = await b.newContext({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+const page = await ctx.newPage()
+page.on('pageerror', (e) => console.log('pageerror', e.message))
+await page.goto('http://localhost:5193/#d=' + 'a'.repeat(64)); await page.waitForSelector('#docs'); await page.waitForTimeout(400)
+await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })))
+await page.waitForTimeout(200)
+const noPersistida = await page.locator('h1').innerText()
+await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+await page.waitForTimeout(300)
+const r = { noPersistida, persistida: await page.locator('h1').innerText(), docs: await page.locator('#docs').count(), sesion: await page.evaluate(() => JSON.stringify(sessionStorage)) }
+await page.locator('[data-c="ir-empleos"]').tap(); await page.waitForTimeout(1200)
+r.despues = await page.locator('h1').innerText()
+console.log(JSON.stringify(r))
+await b.close()
