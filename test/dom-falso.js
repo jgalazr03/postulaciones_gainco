@@ -66,6 +66,11 @@ export class Nodo {
   }
   scrollIntoView() {}
   click() {}
+  // Sin layout: la altura la decide la prueba con `pagina.alto(fn)` (0 si no la fija).
+  getBoundingClientRect() {
+    const h = (this.doc && this.doc.alto && this.doc.alto(this)) || 0
+    return { x: 0, y: 0, left: 0, top: 0, width: 0, height: h, right: 0, bottom: h }
+  }
   closest(sel) {
     for (let x = this; x && x.tagName !== '#TEXT'; x = x.parent) if (coincide(x, sel)) return x
     return null
@@ -204,5 +209,9 @@ export function creaPagina({ hash = '', search = '' } = {}) {
   }
   // Globales que leen `candidatura.js`, `almacen.js` y el simulado.
   Object.assign(globalThis, { window, document, location, history, localStorage: window.localStorage })
-  return { window, document, app, archivo, anuncio, dichos, location }
+  // `alto(fn)`: altura de mentira por nodo para `getBoundingClientRect` (el DOM falso no tiene layout).
+  const alto = (fn) => {
+    doc.alto = fn
+  }
+  return { window, document, app, archivo, anuncio, dichos, location, alto }
 }

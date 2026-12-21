@@ -174,3 +174,66 @@ test('vista: al subir el último pendiente, el cierre no deja «Te faltan» deba
   assert.deepEqual(grupos(p).map((g) => g[0]), ['Ya los tenemos'])
   assert.equal(p.app.querySelector('h1').textContent, 'Gloria, estos son tus documentos')
 })
+
+// ======================= Remates del 21 dic (defectos que ya existían) =======================
+
+const tieneClase = (n, c) => (n.getAttribute('class') || '').split(/\s+/).includes(c)
+
+test('vista (A10): en un renglón rechazado el botón va debajo del motivo; en los demás, a la derecha', async () => {
+  const p = await abre('a')
+  // INE, lado de enfrente: «repetir» con su motivo.
+  assert.equal(tieneClase(p.app.querySelector('#docs [data-k="ine:1"]').closest('.fila'), 'abajo'), true)
+  for (const k of ['ine:2', 'comprobante_domicilio:1', 'constancia_fiscal:1', 'curp:1'])
+    assert.equal(tieneClase(p.app.querySelector(`#docs [data-k="${k}"]`).closest('.fila'), 'abajo'), false, k)
+})
+
+test('vista (A10): un error de subida también deja el botón debajo del mensaje', async () => {
+  const p = await abre('a', '?mock=fallasubida')
+  await sube(p, 'comprobante_domicilio:1')
+  const boton = p.app.querySelector('#docs [data-k="comprobante_domicilio:1"]')
+  assert.equal(boton.textContent.trim(), 'Reintentar')
+  assert.equal(tieneClase(boton.closest('.fila'), 'abajo'), true)
+})
+
+test('vista (D2): el nombre y el botón comparten un cuerpo que puede partirse en dos renglones', async () => {
+  const p = await abre('a')
+  for (const k of ['ine:1', 'comprobante_domicilio:1', 'curp:1']) {
+    const boton = p.app.querySelector(`#docs [data-k="${k}"]`)
+    assert.equal(tieneClase(boton.parent, 'cuerpo'), true, k)
+    assert.ok(boton.parent.querySelector('.n'), k)
+  }
+})
+
+test('vista (B2): mientras prepara y sube, el renglón conserva la altura que tenía', async () => {
+  const p = await abre('a')
+  p.alto((n) => (tieneClase(n, 'parte') ? 121 : 0))
+  const k = 'comprobante_domicilio:1'
+  const boton = p.app.querySelector(`#docs [data-k="${k}"]`)
+  boton.focus()
+  p.app.dispara('click', { target: boton })
+  p.archivo.files = [new File(['%PDF-1.4\n%prueba\n'], 'doc.pdf', { type: 'application/pdf' })]
+  p.archivo.dispara('change')
+  // Al instante («Preparando…») y mientras sube (barra con valor).
+  const parteDe = () => p.app.querySelector(`#docs [data-texto-subida="${k}"]`).closest('.parte')
+  assert.match(parteDe().getAttribute('style') || '', /min-height:\s*121px/)
+  await hasta(() => p.app.querySelector('[data-progreso]') && p.app.querySelector('[data-progreso]').hasAttribute('value'), 'la barra con avance')
+  assert.match(parteDe().getAttribute('style') || '', /min-height:\s*121px/)
+  await hasta(() => !p.app.querySelector('[data-progreso]'), 'el fin de la subida')
+  // Al terminar, el renglón vuelve a su altura natural.
+  assert.equal(p.app.querySelector(`#docs [data-k="${k}"]`).closest('.parte').getAttribute('style'), null)
+})
+
+test('vista (D5): tras un 409, «el siguiente o el anterior» se cuenta en el orden en que se ve la lista', async () => {
+  const p = await abre('d')
+  // Con la página abierta RH rechaza la constancia: sube al grupo «Vuelve a subir», arriba de todo.
+  const CLAVE = 'gainco_empleos_mock_candidaturas'
+  const todas = JSON.parse(p.window.localStorage.getItem(CLAVE))
+  todas[TOKEN('d')].docs.find((x) => x.clave === 'constancia_fiscal').partes[0].estado = 'repetir'
+  p.window.localStorage.setItem(CLAVE, JSON.stringify(todas))
+  await sube(p, 'curp:1')
+  await pausa(500) // el 409 vuelve a pedir la lista
+  assert.deepEqual(grupos(p).map((g) => g[0]), ['Vuelve a subir', 'Te faltan', 'Ya los tenemos'])
+  assert.deepEqual(grupos(p)[0][1], ['Constancia de situación fiscal'])
+  // En pantalla, arriba de la CURP queda la INE (lado de atrás); la constancia ya está hasta arriba.
+  assert.equal(p.document.activeElement.dataset.k, 'ine:2')
+})
