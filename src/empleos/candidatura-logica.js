@@ -112,10 +112,18 @@ export const GRUPOS = [
 const GRUPO_DE = { repetir: 'repetir', falta: 'falta', en_revision: 'tenemos', recibido: 'tenemos' }
 
 // Agrupa los documentos (ya ordenados) sin cambiar su orden dentro de cada grupo. `fijos` (clave →
-// id de grupo, el de la carga) hace que un documento no salte de grupo mientras la persona sube,
-// igual que el orden; uno que no estuviera en la carga va al grupo de su estado. Sin grupos vacíos.
+// id de grupo, el de la carga) hace que un documento no baje de grupo mientras la persona sube (lo
+// que acaba de subir se queda en «Te faltan», igual que el orden no cambia); pero si el servidor lo
+// pone más urgente que su grupo de la carga (RH lo rechazó con la página abierta), sube a ese grupo:
+// manda el más urgente de los dos. Uno que no estuviera en la carga va al grupo de su estado. Sin
+// grupos vacíos.
+const URGENCIA = { repetir: 0, falta: 1, tenemos: 2 }
 export function agrupaDocs(documentos, fijos = null, estado = estadoDoc) {
-  const de = (d) => (fijos && fijos.has(d.clave) ? fijos.get(d.clave) : GRUPO_DE[estado(d)])
+  const de = (d) => {
+    const ahora = GRUPO_DE[estado(d)]
+    const fijo = fijos && fijos.get(d.clave)
+    return fijo && URGENCIA[fijo] < URGENCIA[ahora] ? fijo : ahora
+  }
   return GRUPOS.map((g) => ({ ...g, docs: (documentos || []).filter((d) => de(d) === g.id) })).filter((g) => g.docs.length)
 }
 

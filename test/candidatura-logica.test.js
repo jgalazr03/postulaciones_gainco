@@ -395,3 +395,10 @@ test('titular: el nombre y cuánto falta en una sola frase; terminado, «estos s
   assert.equal(titularDocs('María', { n: 0, m: 5 }), 'María, estos son tus documentos')
   assert.equal(titularDocs(null, { n: 0, m: 5 }), 'Estos son tus documentos')
 })
+
+test('grupos: si RH rechaza o pide de nuevo un documento con la página abierta, sube a su grupo (nunca baja)', () => {
+  const fijos = new Map([['acta', 'tenemos'], ['dom', 'falta']])
+  const g = agrupaDocs([d('acta', 'repetir'), d('dom', 'repetir')], fijos)
+  assert.deepEqual(g.map((x) => [x.id, x.docs.map((y) => y.clave)]), [['repetir', ['acta', 'dom']]])
+  assert.deepEqual(agrupaDocs([d('acta', 'falta')], fijos).map((x) => x.id), ['falta'])
+})
