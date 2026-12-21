@@ -148,8 +148,11 @@ function ordenados() {
 
 // Tres grupos con su título (D-d, opción a), cada uno una lista de renglones: lo que hay que volver a
 // subir, lo que falta y lo que ya tenemos. Sin cifra en el título: la cuenta ya va en el titular.
+// Los grupos tal como se ven (un documento que RH rechazó con la página abierta sube a su grupo).
+const enPantalla = () => agrupaDocs(ordenados(), C.grupos)
+
 const listaDocs = () =>
-  agrupaDocs(ordenados(), C.grupos)
+  enPantalla()
     .map(
       (g) => `<section class="grupo" aria-labelledby="grupo-${g.id}"><h2 id="grupo-${g.id}">${esc(g.titulo)}</h2>
       <div class="renglones">${g.docs.map((d) => tarjetaDoc(d, { subidas: C.subidas, estadoParte, accion: 'c' })).join('')}</div></section>`,
@@ -251,7 +254,9 @@ function repintaDocs() {
 // sube o muestra su error no se sustituye (al terminar el foco vuelve a ella).
 function focoSustituto(k) {
   if (C.subidas[k]) return null
-  const partes = ordenados().flatMap((d) => partesVisibles(d).map((p) => `${d.clave}:${p.parte}`))
+  // En el orden en que se ve la lista (los grupos), no en el de la carga: si RH rechazó otro documento
+  // con la página abierta, ése ya está arriba y no es «el anterior».
+  const partes = enPantalla().flatMap((g) => g.docs).flatMap((d) => partesVisibles(d).map((p) => `${d.clave}:${p.parte}`))
   const conBoton = Array.from(app.querySelectorAll('#docs [data-k]'), (el) => el.dataset.k)
   const otro = focoCercano(k, partes, conBoton)
   return otro ? app.querySelector(`#docs [data-k="${otro}"]`) : app.querySelector('h1')
