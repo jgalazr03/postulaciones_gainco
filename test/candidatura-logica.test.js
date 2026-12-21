@@ -362,3 +362,36 @@ test('focoCercano: el siguiente botón de la lista; si no hay, el anterior; si n
   assert.equal(focoCercano('curp:1', todas, []), null)
   assert.equal(focoCercano('nss:1', todas, ['comp:1']), null)
 })
+
+// ======================= Tres grupos (decisión D-d, opción a) =======================
+const { agrupaDocs, titularDocs } = await import('../src/empleos/candidatura-logica.js')
+const d = (clave, estado) => ({ clave, etiqueta: clave, partes_requeridas: 1, estado, partes: [{ parte: 1, estado }] })
+
+test('grupos: «Vuelve a subir», «Te faltan» y «Ya los tenemos», en ese orden y sin grupos vacíos', () => {
+  const docs = [d('acta', 'recibido'), d('curp', 'en_revision'), d('dom', 'falta'), d('ine', 'repetir')]
+  const g = agrupaDocs(docs)
+  assert.deepEqual(g.map((x) => x.titulo), ['Vuelve a subir', 'Te faltan', 'Ya los tenemos'])
+  assert.deepEqual(g.map((x) => x.docs.map((y) => y.clave)), [['ine'], ['dom'], ['acta', 'curp']])
+  assert.deepEqual(agrupaDocs([d('acta', 'recibido')]).map((x) => x.id), ['tenemos'])
+  assert.deepEqual(agrupaDocs([]), [])
+})
+
+test('grupos: con el grupo de la carga, un documento que se sube no cambia de grupo durante la visita', () => {
+  const carga = [d('dom', 'falta'), d('acta', 'recibido')]
+  const fijos = new Map(agrupaDocs(carga).flatMap((x) => x.docs.map((y) => [y.clave, x.id])))
+  const ahoraDocs = [d('dom', 'en_revision'), d('acta', 'recibido'), d('nuevo', 'falta')]
+  const g = agrupaDocs(ahoraDocs, fijos)
+  assert.deepEqual(g.map((x) => [x.id, x.docs.map((y) => y.clave)]), [['falta', ['dom', 'nuevo']], ['tenemos', ['acta']]])
+})
+
+test('grupos: un estado desconocido cuenta como en revisión («Ya los tenemos»)', () => {
+  assert.deepEqual(agrupaDocs([d('x', 'raro')]).map((x) => x.id), ['tenemos'])
+})
+
+test('titular: el nombre y cuánto falta en una sola frase; terminado, «estos son tus documentos»', () => {
+  assert.equal(titularDocs('María', { n: 3, m: 5 }), 'María, te faltan 3 de 5 documentos')
+  assert.equal(titularDocs('María', { n: 1, m: 1 }), 'María, te falta 1 de 1 documento')
+  assert.equal(titularDocs('', { n: 2, m: 5 }), 'Te faltan 2 de 5 documentos')
+  assert.equal(titularDocs('María', { n: 0, m: 5 }), 'María, estos son tus documentos')
+  assert.equal(titularDocs(null, { n: 0, m: 5 }), 'Estos son tus documentos')
+})

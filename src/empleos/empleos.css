@@ -330,17 +330,9 @@ h2 {
   color: var(--md-sys-color-on-surface-variant);
 }
 
-/* «Tus documentos»: cuánto falta (P14), con el plazo y la instrucción pegados debajo. */
-.cuenta {
-  font-family: var(--md-ref-typeface-brand);
-  font-weight: 600;
-  font-size: 20px;
-  line-height: 1.25;
-  color: var(--md-sys-color-on-surface);
-}
-
-.cuenta + .sub {
-  margin-top: -12px;
+/* «Tus documentos»: el titular ya dice cuánto falta (D-d); el plazo y la instrucción, pegados debajo. */
+h1 + .sub.bajo-titular {
+  margin-top: -8px;
 }
 
 .paso-n {
@@ -1056,6 +1048,47 @@ md-outlined-select {
 .separador {
   height: 1px;
   background: var(--md-sys-color-outline-variant);
+}
+
+/* «Tus documentos» en tres grupos (D-d, opción a): título de grupo y, debajo, una sola superficie con
+   un renglón por documento separado por una línea (M3: en compacto, lista en vez de tarjetas). El
+   espacio entre grupos (24) es mayor que el de dentro del grupo (8). La tarjeta de «Mis documentos»
+   de la postulación no cambia: estas reglas sólo valen dentro de `.grupo`. */
+.docs.agrupados {
+  gap: 24px;
+}
+
+.grupo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.grupo h2 {
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.grupo .renglones {
+  background: var(--md-sys-color-surface-container-lowest);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.grupo .doc,
+.grupo .doc.listo {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.grupo .doc + .doc {
+  border-top: 1px solid var(--md-sys-color-outline-variant);
 }
 
 /* ---------- Hoja inferior (aviso de privacidad) ---------- */

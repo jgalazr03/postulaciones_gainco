@@ -28,7 +28,7 @@ import { ISOTIPO, UI } from './ui-iconos.js'
 import { esc, fechaLarga } from './formato.js'
 import {
   tokenValido, ayudaServidor, esErrorDeValidacion, guardaMarca, recuperaToken, soltarTodo,
-  estadoConocido, ordenaDocs, cuentaFaltan, textoFaltan, textoRechazo, TEXTO_REPETIR, anuncioSubida, creaCierre, llevaAlCierre, esPerdida,
+  estadoConocido, ordenaDocs, cuentaFaltan, textoFaltan, textoRechazo, titularDocs, agrupaDocs, TEXTO_REPETIR, anuncioSubida, creaCierre, llevaAlCierre, esPerdida,
   focoCercano,
 } from './candidatura-logica.js'
 
@@ -36,9 +36,11 @@ const CONTACTO = import.meta.env.VITE_CONTACT_WHATSAPP || ''
 
 // Textos de esta vista (propuestos; el dueño los aprueba junto con Reclutamiento).
 export const TEXTOS_CANDIDATURA = {
-  titulo: (n) => (n ? `${n}, estos son tus documentos` : 'Estos son tus documentos'),
-  // TEXTOS POR APROBAR (provisionales, tramo 3 del pulido): contador, plazo e instrucción única.
+  // Un solo titular (D-d, opción a): «María, te faltan 3 de 5 documentos»; terminado, «María, estos
+  // son tus documentos». El contador (TEXTO POR APROBAR, tramo 3) vive dentro de esta frase.
+  titulo: titularDocs,
   cuenta: textoFaltan,
+  // TEXTOS POR APROBAR (provisionales, tramo 3 del pulido): plazo e instrucción única.
   plazo: (f) => `Tienes hasta el ${f}.`,
   instruccion: 'Toca «Subir» y toma una foto donde se lea todo, o elige el archivo.',
   cierre: 'Listo. Recursos Humanos va a revisar tus documentos.',
@@ -83,6 +85,7 @@ const C = {
   aviso: null, // línea informativa arriba de la lista (p. ej. 409)
   focoDoc: null,
   orden: null, // claves en el orden de la carga (la lista no se reordena mientras la persona sube)
+  grupos: null, // clave → grupo de la carga (un documento no cambia de grupo mientras la persona sube)
 }
 
 let app
@@ -143,7 +146,15 @@ function ordenados() {
     .map((d) => ({ ...d, ayudaServidor: ayudaServidor(d.ayuda) }))
 }
 
-const listaDocs = () => ordenados().map((d) => tarjetaDoc(d, { subidas: C.subidas, estadoParte, accion: 'c' })).join('')
+// Tres grupos con su título (D-d, opción a), cada uno una lista de renglones: lo que hay que volver a
+// subir, lo que falta y lo que ya tenemos. Sin cifra en el título: la cuenta ya va en el titular.
+const listaDocs = () =>
+  agrupaDocs(ordenados(), C.grupos)
+    .map(
+      (g) => `<section class="grupo" aria-labelledby="grupo-${g.id}"><h2 id="grupo-${g.id}">${esc(g.titulo)}</h2>
+      <div class="renglones">${g.docs.map((d) => tarjetaDoc(d, { subidas: C.subidas, estadoParte, accion: 'c' })).join('')}</div></section>`,
+    )
+    .join('')
 
 // ======================= Vistas =======================
 
@@ -159,20 +170,17 @@ const V = {
       ? `<p class="nota exito" tabindex="-1">${UI.ok.replace('<svg', '<svg class="ic"')}<span>${d.completo ? T.completo : T.cierre}</span></p>`
       : ''
     const plazo = fechaPlazo(d.caduca_el)
-    // P14: mientras falte algo, cuánto falta y, en el renglón de abajo, el plazo y la instrucción.
-    const cuentaHtml = terminado
-      ? ''
-      : `<p class="cuenta">${esc(T.cuenta(cuenta))}</p>
-      <p class="sub">${plazo ? `${esc(T.plazo(plazo))} ` : ''}${T.instruccion}</p>`
+    // P14: mientras falte algo, cuánto falta va en el titular y, pegados debajo, el plazo y la instrucción.
+    const cuentaHtml = terminado ? '' : `<p class="sub bajo-titular">${plazo ? `${esc(T.plazo(plazo))} ` : ''}${T.instruccion}</p>`
     // Pie (una regla para las cuatro pantallas): en la lista no hay acción principal, así que
     // WhatsApp va tonal y EN EL FLUJO, después del último documento; sin WhatsApp, sólo la ayuda.
     const ayuda = CONTACTO ? (terminado ? T.ayudaTerminado : T.ayudaPendiente) : terminado ? '' : T.ayudaSinWhatsapp
     return `${barra()}<main class="contenido">
-      <h1 tabindex="-1">${esc(T.titulo(d.nombre))}</h1>
-      ${cierre}
+      <h1 tabindex="-1">${esc(T.titulo(d.nombre, cuenta))}</h1>
       ${cuentaHtml}
+      ${cierre}
       ${C.aviso ? `<p class="nota">${esc(C.aviso)}</p>` : ''}
-      <div class="docs" id="docs">${listaDocs()}</div>
+      <div class="docs agrupados" id="docs">${listaDocs()}</div>
       ${ayuda ? `<p class="ayuda">${ayuda}</p>` : ''}
       ${CONTACTO ? `<div class="pie-flujo">${botonWhatsapp(true)}</div>` : ''}
       <p class="ayuda">${T.privacidad.replace('info@gainco.mx', '<a href="mailto:info@gainco.mx">info@gainco.mx</a>')}</p>
@@ -277,6 +285,7 @@ async function cargar(cambio = true) {
     // Si arranca ya terminada, el cierre cuenta como mostrado: nada se mueve.
     cierre.arranca(C.data.documentos)
     C.orden = ordenaDocs(C.data.documentos).map((d) => d.clave)
+    C.grupos = new Map(agrupaDocs(C.data.documentos).flatMap((g) => g.docs.map((x) => [x.clave, g.id])))
   } catch (e) {
     if (e.status === 404) {
       C.v = 'vencido'

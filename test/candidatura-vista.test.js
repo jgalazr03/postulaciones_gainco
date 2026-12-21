@@ -110,7 +110,7 @@ test('vista: volver con atrás desde la caché olvida la sesión y pide entrar o
   assert.equal(p.window.sessionStorage.mem.has('gainco_empleos_vista_docs_v1'), true)
   // Un `pageshow` normal (sin caché) no hace nada.
   p.window.dispara('pageshow', { persisted: false })
-  assert.equal(p.app.querySelector('h1').textContent, 'María, estos son tus documentos')
+  assert.equal(p.app.querySelector('h1').textContent, 'María, te faltan 3 de 5 documentos')
   p.window.dispara('pageshow', { persisted: true })
   assert.equal(p.app.querySelector('h1').textContent, 'Vuelve a entrar desde tu WhatsApp')
   assert.equal(p.document.activeElement, p.app.querySelector('h1'))
@@ -133,4 +133,36 @@ test('vista: tras un 409 que no completa la lista, el foco va al botón más cer
   // Después de la CURP sólo queda el acta, ya recibida: el más cercano es el de antes (constancia).
   assert.equal(foco.dataset.k, 'constancia_fiscal:1')
   assert.deepEqual(p.dichos, ['Recursos Humanos ya había recibido este documento.'])
+})
+
+// Tres grupos (D-d, opción a): título de cada grupo y las claves de sus documentos.
+const grupos = (p) => p.app.querySelectorAll('#docs section').map((s) => [s.querySelector('h2').textContent.trim(), s.querySelectorAll('.doc').map((x) => ETIQUETAS.find((e) => x.textContent.trim().startsWith(e)))])
+
+test('vista: la lista va en tres grupos, con un solo titular y la privacidad al final', async () => {
+  const p = await abre('a')
+  assert.deepEqual(grupos(p), [
+    ['Vuelve a subir', ['INE']],
+    ['Te faltan', ['Comprobante de domicilio', 'Constancia de situación fiscal']],
+    ['Ya los tenemos', ['CURP', 'Acta de nacimiento']],
+  ])
+  assert.equal(p.app.querySelector('h1').textContent, 'María, te faltan 3 de 5 documentos')
+  assert.equal(p.app.querySelector('.cuenta'), null)
+  // Cada grupo se nombra por su título para el lector.
+  for (const s of p.app.querySelectorAll('#docs section')) assert.equal(s.getAttribute('aria-labelledby'), s.querySelector('h2').id)
+  const main = p.app.querySelector('main')
+  const elementos = main.children.filter((n) => n.tagName !== '#TEXT')
+  assert.match(elementos[elementos.length - 1].textContent, /^Usamos tus documentos solo para tu contratación/)
+})
+
+test('vista: al subir, el documento se queda en su grupo y el titular cuenta lo que falta', async () => {
+  const p = await abre('a')
+  await sube(p, 'comprobante_domicilio:1')
+  assert.deepEqual(grupos(p)[1], ['Te faltan', ['Comprobante de domicilio', 'Constancia de situación fiscal']])
+  assert.equal(p.app.querySelector('h1').textContent, 'María, te faltan 2 de 5 documentos')
+})
+
+test('vista: con todo recibido queda un solo grupo y el titular no cuenta', async () => {
+  const p = await abre('b')
+  assert.deepEqual(grupos(p).map((g) => g[0]), ['Ya los tenemos'])
+  assert.equal(p.app.querySelector('h1').textContent, 'José, estos son tus documentos')
 })

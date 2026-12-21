@@ -92,6 +92,33 @@ export function cuentaFaltan(documentos, estado = estadoDoc) {
 export const textoFaltan = ({ n, m }) =>
   `${n === 1 ? 'Te falta' : 'Te faltan'} ${n} de ${m} ${m === 1 ? 'documento' : 'documentos'}`
 
+// Titular de la lista (decisión D-d, opción a, del 7 dic): el nombre es la señal de que el enlace es
+// suyo y cuánto falta es lo único que la persona necesita saber al llegar, en una sola frase. Con nada
+// por hacer no hay contador: el cierre ya lo dice.
+export function titularDocs(nombre, cuenta) {
+  const n = typeof nombre === 'string' ? nombre.trim() : ''
+  if (!cuenta || cuenta.n === 0) return n ? `${n}, estos son tus documentos` : 'Estos son tus documentos'
+  const t = textoFaltan(cuenta)
+  return n ? `${n}, ${t[0].toLowerCase()}${t.slice(1)}` : t
+}
+
+// Tres grupos que nombran lo que la persona tiene que hacer (D-d, opción a; composición del 7 dic,
+// `comp-supervisor-sitio.md` §(d)2): lo rechazado, lo que falta y lo que ya está en revisión o recibido.
+export const GRUPOS = [
+  { id: 'repetir', titulo: 'Vuelve a subir' },
+  { id: 'falta', titulo: 'Te faltan' },
+  { id: 'tenemos', titulo: 'Ya los tenemos' },
+]
+const GRUPO_DE = { repetir: 'repetir', falta: 'falta', en_revision: 'tenemos', recibido: 'tenemos' }
+
+// Agrupa los documentos (ya ordenados) sin cambiar su orden dentro de cada grupo. `fijos` (clave →
+// id de grupo, el de la carga) hace que un documento no salte de grupo mientras la persona sube,
+// igual que el orden; uno que no estuviera en la carga va al grupo de su estado. Sin grupos vacíos.
+export function agrupaDocs(documentos, fijos = null, estado = estadoDoc) {
+  const de = (d) => (fijos && fijos.has(d.clave) ? fijos.get(d.clave) : GRUPO_DE[estado(d)])
+  return GRUPOS.map((g) => ({ ...g, docs: (documentos || []).filter((d) => de(d) === g.id) })).filter((g) => g.docs.length)
+}
+
 // Todo enviado: nada en «falta» ni en «repetir» (lo que hay está en revisión o recibido).
 export const todosEnviados = (documentos, estado = estadoDoc) => cuentaFaltan(documentos, estado).n === 0
 
