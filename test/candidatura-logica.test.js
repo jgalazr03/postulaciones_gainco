@@ -402,3 +402,9 @@ test('grupos: si RH rechaza o pide de nuevo un documento con la página abierta,
   assert.deepEqual(g.map((x) => [x.id, x.docs.map((y) => y.clave)]), [['repetir', ['acta', 'dom']]])
   assert.deepEqual(agrupaDocs([d('acta', 'falta')], fijos).map((x) => x.id), ['falta'])
 })
+
+test('grupos: con nada por hacer, todo queda en «Ya los tenemos» aunque se haya fijado otro grupo al cargar', () => {
+  const fijos = new Map([['dom', 'falta'], ['ine', 'repetir']])
+  const g = agrupaDocs([d('dom', 'en_revision'), d('ine', 'recibido')], fijos)
+  assert.deepEqual(g.map((x) => [x.id, x.docs.map((y) => y.clave)]), [['tenemos', ['dom', 'ine']]])
+})

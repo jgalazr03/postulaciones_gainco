@@ -116,9 +116,11 @@ const GRUPO_DE = { repetir: 'repetir', falta: 'falta', en_revision: 'tenemos', r
 // que acaba de subir se queda en «Te faltan», igual que el orden no cambia); pero si el servidor lo
 // pone más urgente que su grupo de la carga (RH lo rechazó con la página abierta), sube a ese grupo:
 // manda el más urgente de los dos. Uno que no estuviera en la carga va al grupo de su estado. Sin
-// grupos vacíos.
+// grupos vacíos. Con nada por hacer (el cierre de la visita) los grupos de la carga ya no cuentan:
+// todo va a «Ya los tenemos», o «Listo» quedaría encima de un «Te faltan».
 const URGENCIA = { repetir: 0, falta: 1, tenemos: 2 }
 export function agrupaDocs(documentos, fijos = null, estado = estadoDoc) {
+  if (fijos && cuentaFaltan(documentos, estado).n === 0) fijos = null
   const de = (d) => {
     const ahora = GRUPO_DE[estado(d)]
     const fijo = fijos && fijos.get(d.clave)

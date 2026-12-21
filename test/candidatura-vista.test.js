@@ -166,3 +166,11 @@ test('vista: con todo recibido queda un solo grupo y el titular no cuenta', asyn
   assert.deepEqual(grupos(p).map((g) => g[0]), ['Ya los tenemos'])
   assert.equal(p.app.querySelector('h1').textContent, 'José, estos son tus documentos')
 })
+
+test('vista: al subir el último pendiente, el cierre no deja «Te faltan» debajo', async () => {
+  const p = await abre('6')
+  await sube(p, 'comprobante_domicilio:1')
+  await pausa(500)
+  assert.deepEqual(grupos(p).map((g) => g[0]), ['Ya los tenemos'])
+  assert.equal(p.app.querySelector('h1').textContent, 'Gloria, estos son tus documentos')
+})
