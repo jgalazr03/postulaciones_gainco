@@ -964,6 +964,8 @@ md-outlined-select {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* Mientras sube, el renglón conserva su alto (`min-height` en línea, B2): lo que queda va al centro. */
+  justify-content: center;
 }
 
 .parte .fila {
@@ -999,10 +1001,36 @@ md-outlined-select {
   color: var(--md-sys-color-error);
 }
 
-.parte .n {
+/* Texto y botón (D2): si el texto se quedaría con menos de 6em, el botón baja a su propio renglón, al
+   inicio del texto. En em y no en px: con la letra del teléfono al 200 % el umbral crece con ella, y con
+   la letra normal a 360 px «Volver a subir» (124 px) sigue cabiendo a la derecha. Sin container queries
+   ni :has() (piso Chrome 99). */
+.parte .cuerpo {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.parte .n {
+  flex: 1 1 6em;
+  min-width: 0;
   font-weight: 600;
+  /* Con el botón a la derecha, «Comprobante de domicilio» no cabe en un renglón: que se parta parejo y no
+     deje «domicilio» solo (A10). Chrome 114+; antes se parte como siempre. */
+  text-wrap: balance;
+}
+
+/* Rechazo o error (A10, boceto (e) del 7 dic): el nombre y el motivo usan todo el ancho y el botón va
+   debajo, del ancho de su texto. El ícono se alinea con el primer renglón. */
+.parte .fila.abajo {
+  align-items: flex-start;
+}
+
+.parte .fila.abajo .n {
+  flex-basis: 100%;
 }
 
 .parte .n small {
@@ -1010,6 +1038,8 @@ md-outlined-select {
   font-weight: 400;
   font-size: 15px;
   color: var(--md-sys-color-on-surface-variant);
+  /* Sin una palabra sola en el último renglón del motivo o la ayuda. Chrome 117+; antes, como siempre. */
+  text-wrap: pretty;
 }
 
 .parte .n small.ok {

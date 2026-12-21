@@ -317,10 +317,18 @@ function mensajeError(e) {
   return { msg: mensajeSubida(e), prep: false }
 }
 
+// Alto del renglón de la parte `k` tal como se ve ahora (con su botón o con su barra). Mientras prepara
+// y sube, el renglón lo conserva como mínimo: sin botón ocupa menos y todo lo de abajo brincaba (B2).
+function altoParte(k) {
+  const el = app.querySelector(`#docs [data-k="${k}"]`) || app.querySelector(`#docs [data-progreso="${k}"]`)
+  const parte = el && el.closest('.parte')
+  return parte ? parte.getBoundingClientRect().height : 0
+}
+
 async function subir(clave, parte, file) {
   const k = `${clave}:${parte}`
   C.aviso = null
-  C.subidas[k] = { estado: 'preparando', pct: 0, pdf: esPdf(file) }
+  C.subidas[k] = { estado: 'preparando', pct: 0, pdf: esPdf(file), alto: altoParte(k) }
   repintaDocs()
   try {
     C.subidas[k].prep = await preparaArchivo(file)
@@ -362,7 +370,8 @@ async function intenta(k) {
   const s = C.subidas[k]
   if (!s || !s.prep) return
   const [clave, parte] = k.split(':')
-  Object.assign(s, { estado: 'subiendo', pct: 0, msg: null, lenta: false })
+  // Al reintentar, el renglón medía lo de su error; al pasar de «preparando», ya trae su alto.
+  Object.assign(s, { estado: 'subiendo', pct: 0, msg: null, lenta: false, alto: Math.max(s.alto || 0, altoParte(k)) })
   repintaDocs()
   enVuelo += 1
   if (enVuelo > 1) hubConcurrencia = true

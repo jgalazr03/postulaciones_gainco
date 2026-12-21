@@ -5,7 +5,8 @@
 //
 // Uso:
 //   tarjetaDoc(doc, { destacado, subidas, estadoParte, accion })  → HTML de la tarjeta
-//     - `subidas`: mapa 'CLAVE:parte' → { estado: 'preparando'|'subiendo'|'error', pct, msg, prep, pdf, lenta }
+//     - `subidas`: mapa 'CLAVE:parte' → { estado: 'preparando'|'subiendo'|'error', pct, msg, prep, pdf, lenta, alto }
+//        (`alto`, opcional: px que el renglón medía antes de picar; se conserva como mínimo mientras sube)
 //     - `estadoParte(doc, parte)` (opcional): { texto, rol: 'positivo'|'informativo'|'advertencia'|'neutro',
 //        boton: 'subir'|'otra'|'volver'|null }. Sin él se pinta como la postulación (Subido / Falta / «Cambiar»).
 //        Con él (candidatura), un error sin archivo preparado también ofrece «Subir otra».
@@ -78,6 +79,9 @@ export function filaParte(doc, parte, { grande = false, subidas = {}, estadoPart
   let detalle = parte.subido ? `<small class="ok">Subido</small>` : `<small>${nombre ? 'Falta' : esc(ayudaDoc(doc))}</small>`
   let boton = ''
   let extra = ''
+  // Renglón con un texto que hay que leer antes de actuar (rechazo o error, sólo en la candidatura):
+  // el botón va debajo, al inicio del texto, y el nombre y el motivo usan el ancho completo (A10).
+  let abajo = false
   if (parte.subido) estado = `<span class="estado si">${UI.ok}</span>`
   const btnSubir = (texto, etiqueta) =>
     `<md-filled-tonal-button class="chico" data-${accion}="subir" ${datos} aria-label="${etiqueta} ${esc(quien)}">${texto}</md-filled-tonal-button>`
@@ -105,6 +109,7 @@ export function filaParte(doc, parte, { grande = false, subidas = {}, estadoPart
         : estadoParte
           ? btnOtra()
           : `<md-filled-tonal-button class="chico" data-${accion}="subir" ${datos} aria-label="Elegir otro archivo: ${esc(quien)}">Elegir otro</md-filled-tonal-button>`
+    abajo = !!estadoParte && !!boton
   } else if (ev) {
     const r = ROL[ev.rol] || ROL.neutro
     estado = `<span class="estado ${r.clase}">${r.icono}</span>`
@@ -112,6 +117,7 @@ export function filaParte(doc, parte, { grande = false, subidas = {}, estadoPart
     if (ev.boton === 'otra') boton = btnOtra()
     else if (ev.boton === 'volver') boton = btnVolver()
     else if (ev.boton === 'subir') boton = btnSubir('Subir', 'Subir')
+    abajo = ev.rol === 'advertencia' && !!boton
   } else if (parte.subido) {
     boton = btnSubir('Cambiar', 'Cambiar')
   } else if (!grande) {
@@ -121,7 +127,10 @@ export function filaParte(doc, parte, { grande = false, subidas = {}, estadoPart
     grande && !parte.subido && !s
       ? `<md-filled-button class="ancho" data-${accion}="subir" ${datos} aria-label="Tomar foto: ${esc(quien)}">${UI.camara.replace('<svg', '<svg slot="icon"')}Tomar foto del ${esc((nombre || 'documento').toLowerCase())}</md-filled-button>`
       : ''
-  return `<div class="parte"><div class="fila">${estado}<div class="n">${esc(titulo)}${detalle}</div>${boton}</div>${extra}${principal}</div>`
+  // `.cuerpo` (texto y botón) se parte en dos renglones si el texto se quedaría con menos de su ancho
+  // mínimo (letra grande, D2). Mientras sube, el renglón no se encoge: `min-height` con lo que medía (B2).
+  const alto = s && s.estado !== 'error' && s.alto > 0 ? ` style="min-height:${s.alto}px"` : ''
+  return `<div class="parte"${alto}><div class="fila${abajo ? ' abajo' : ''}">${estado}<div class="cuerpo"><div class="n">${esc(titulo)}${detalle}</div>${boton}</div></div>${extra}${principal}</div>`
 }
 
 export function tarjetaDoc(doc, { destacado = false, subidas = {}, estadoParte = null, accion = 'a' } = {}) {

@@ -188,9 +188,10 @@ test('vista (A10): en un renglón rechazado el botón va debajo del motivo; en l
 })
 
 test('vista (A10): un error de subida también deja el botón debajo del mensaje', async () => {
+  // El simulado falla una sola vez por parte en todo el archivo: otra parte que la de la prueba de arriba.
   const p = await abre('a', '?mock=fallasubida')
-  await sube(p, 'comprobante_domicilio:1')
-  const boton = p.app.querySelector('#docs [data-k="comprobante_domicilio:1"]')
+  await sube(p, 'constancia_fiscal:1')
+  const boton = p.app.querySelector('#docs [data-k="constancia_fiscal:1"]')
   assert.equal(boton.textContent.trim(), 'Reintentar')
   assert.equal(tieneClase(boton.closest('.fila'), 'abajo'), true)
 })
